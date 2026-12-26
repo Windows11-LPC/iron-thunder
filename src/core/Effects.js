@@ -383,6 +383,24 @@ export class Effects {
     });
   }
 
+  /** Black smoke + flame from a freshly severed wing/tail stump. */
+  breakSmoke(pos, intensity = 1) {
+    this.normal.spawn({
+      pos: pos.clone().add(new THREE.Vector3(randomRange(-0.5, 0.5), randomRange(0, 0.7), randomRange(-0.5, 0.5))),
+      vel: new THREE.Vector3(randomRange(-0.6, 0.6), randomRange(1.0, 2.8) * intensity, randomRange(-0.6, 0.6)),
+      color: Math.random() > 0.45 ? 0x0c0c0c : 0x221f1b,
+      size: 1.3 * intensity, endSize: 7.0 * intensity,
+      life: randomRange(2.0, 3.8), alpha: 0.62, drag: 0.9, gravity: -0.25
+    });
+    this.additive.spawn({
+      pos: pos.clone(),
+      vel: new THREE.Vector3(randomRange(-0.3, 0.3), randomRange(1.2, 2.4), randomRange(-0.3, 0.3)),
+      color: Math.random() > 0.5 ? 0xffb04f : 0xffe08a,
+      size: 1.1 * intensity, endSize: 0.3,
+      life: randomRange(0.25, 0.6), drag: 0.9
+    });
+  }
+
   /** Grey smoke trail behind an IR decoy flare. */
   flareSmoke(pos, velocity) {
     const v = velocity ? velocity.clone().multiplyScalar(0.18) : new THREE.Vector3();

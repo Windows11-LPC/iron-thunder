@@ -69,6 +69,12 @@ export class Game {
     this.playerWaiting = false;
     this.playerRespawnTimer = 0;
     this.playerRespawnHold = 0;
+    this.deathCinematic = 0;
+    this.deathInfo = null;
+    this.deathCinematic = 0;
+    this.deathOrbitBase = 0;
+    this.deathOrbitStart = 0;
+    this.deathInfo = null;
     this.fallbackMode = false;
     this.zoom = false;
     this.camYaw = 0;
@@ -241,6 +247,12 @@ export class Game {
     this.playerWaiting = false;
     this.playerRespawnTimer = 0;
     this.playerRespawnHold = 0;
+    this.deathCinematic = 0;
+    this.deathInfo = null;
+    this.deathCinematic = 0;
+    this.deathOrbitBase = 0;
+    this.deathOrbitStart = 0;
+    this.deathInfo = null;
     this.hud.hideDeath();
     this.hud.setMode(def);
     this.hud.setWarning(null);
@@ -505,6 +517,11 @@ export class Game {
     for (const record of this.botRecords) {
       if (record.vehicle?.alive && record.ai) record.ai.update(dt);
     }
+    // Wreck physics for destroyed planes (player + bots): they keep falling,
+    // spinning, burning and trigger the ground-impact explosion in _updateCrash.
+    for (const v of this.vehicles) {
+      if (v.def.type === "plane" && !v.alive) v.update(dt, {});
+    }
     this._resolveVehicleCollisions(dt);
     for (const aa of this.aaGuns) aa.update(dt);
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
@@ -560,13 +577,25 @@ export class Game {
     if (!p) return;
 
     if (this.playerWaiting) {
+      if (this.deathCinematic > 0) {
+        // Short death cinematic: the camera orbits the falling wreck by ~30°
+        // before the respawn/deploy overlay appears.
+        this.deathCinematic = Math.max(0, this.deathCinematic - dt);
+        this._updateCamera(dt);
+        if (this.deathCinematic <= 0) {
+          this.hud.showDeath(this.deathInfo || { killer: "战场", score: this.stats.score });
+          this.hud.updateRespawn(this.playerRespawnTimer, 5, false);
+          this.hud.message("重新部署", "按 Enter 或等待倒计时结束", "info", 2000);
+        }
+        return;
+      }
       this.playerRespawnTimer = Math.max(0, this.playerRespawnTimer - dt);
       if (this.playerRespawnTimer <= 0) {
         this._respawnPlayer();
       } else {
         this.hud.updateRespawn(this.playerRespawnTimer, 5, false);
       }
-      if (document.pointerLockElement !== this.canvas) this._updateCamera(dt);
+      this._updateCamera(dt);
       return;
     }
 
@@ -1113,13 +1142,19 @@ export class Game {
     this.camera.fov = damp(this.camera.fov, targetFov, 2.6, dt);
     this.camera.updateProjectionMatrix();
     if (!p.alive) {
-      // Fall back to a slow orbit of the crash site.
+      // Death orbit: start from the current camera bearing around the wreck and
+      // sweep ~30° over the death cinematic (ease-out), then hold.
       const c = p.position;
-      this.camera.position.x = c.x + Math.sin(this.time * 0.25) * 22;
-      this.camera.position.z = c.z + Math.cos(this.time * 0.25) * 22;
+      const k = this.deathCinematic > 0 ? clamp((this.time - this.deathOrbitStart) / 2.4, 0, 1) : 1;
+      const ang = (this.deathOrbitBase || 0) + (1 - Math.pow(1 - k, 3)) * (Math.PI / 6);
+      const rad = 24;
+      this.camera.position.x = c.x + Math.sin(ang) * rad;
+      this.camera.position.z = c.z + Math.cos(ang) * rad;
       this.camera.position.y = Math.max(c.y + 8, this.world.heightAt(c.x, c.z) + 6);
       this.camera.up.set(0, 1, 0);
       this.camera.lookAt(c);
+      this.camera.fov = damp(this.camera.fov, 60, 4, dt);
+      this.camera.updateProjectionMatrix();
     }
   }
 
@@ -1362,14 +1397,27 @@ export class Game {
     this.playerRespawnHold = 0;
     this.stats.deaths++;
     this.audio.stopEngine();
-    this.hud.showDeath({
-      killer: attacker?.name || "战场",
-      score: this.stats.score
-    });
-    this.hud.updateRespawn(5, 5, false);
     this.hud.addKillFeed(attacker?.name || "战场", "你", attacker?.team || "red", "击毁");
-    this.hud.message("载具被击毁", "5 秒后可重新部署", "warn", 2600);
     this.effects._shake = Math.max(this.effects._shake || 0, 1.4);
+    const info = { killer: attacker?.name || "战场", score: this.stats.score };
+    const isPlane = this.player?.def.type === "plane";
+    if (isPlane) {
+      // 2.4 s death cinematic, then the respawn UI.  The pursuit camera has
+      // just been looking along the nose, so remember the current bearing to
+      // the wreck and sweep it ~30° around during the cinematic.
+      this.deathCinematic = 2.4;
+      this.deathInfo = info;
+      this.deathOrbitBase = Math.atan2(
+        this.camera.position.x - this.player.position.x,
+        this.camera.position.z - this.player.position.z
+      );
+      this.deathOrbitStart = this.time;
+      this.hud.message("载具被击毁", "残骸坠落中…", "warn", 2200);
+    } else {
+      this.hud.showDeath(info);
+      this.hud.updateRespawn(5, 5, false);
+      this.hud.message("载具被击毁", "5 秒后可重新部署", "warn", 2600);
+    }
   }
 
   /** Show the nuke-reward prompt once the player's score unlocks it. */

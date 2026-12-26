@@ -82,6 +82,8 @@ export class Plane extends Vehicle {
     this.sideBayTimerR = 0;
     this.sideBayAngleL = 0;
     this.sideBayAngleR = 0;
+    this.burnStumps = [];
+    this.crashImpactDone = false;
     this.dogfight = false;
     this.dogfightT = 0;
     this.sideBayHold = false;
@@ -395,6 +397,7 @@ export class Plane extends Vehicle {
 
   update(dt, controls = {}) {
     this.updateCommon(dt);
+    this._updateBurnStumps(dt);
     if (!this.alive) {
       this._updateCrash(dt);
       return;
@@ -1032,7 +1035,14 @@ export class Plane extends Vehicle {
     const vel = this.velocity.clone().multiplyScalar(0.86)
       .addScaledVector(out, key === "tail" ? 10 : 15)
       .add(new THREE.Vector3(randomRange(-2, 2), randomRange(0, 3), randomRange(-2, 2)));
+    // The break point burns: record its local position, emit black smoke and
+    // flame there for the next several seconds, even after the part is gone.
+    const stumpWorld = group.getWorldPosition(new THREE.Vector3());
     this.game.spawnAircraftDebris(group, vel, { owner: this, kind: key });
+    this.burnStumps.push({ local: this.object.worldToLocal(stumpWorld.clone()), t: 9, acc: 0 });
+    if (this.burnStumps.length > 6) this.burnStumps.shift();
+    this.game.effects.breakSmoke(stumpWorld, 1.5);
+    this.game.effects.fire(stumpWorld, 1.6);
     if (this.isPlayer) {
       this.game.hud.message(key === "tail" ? "尾翼断裂" : "机翼断裂",
         key === "tail" ? "残片坠落 · 落地二次爆炸" : "残片坠落 · 落地二次爆炸", "warn", 1800);
@@ -1086,9 +1096,28 @@ export class Plane extends Vehicle {
   destroy(attacker = null) {
     if (!this.alive) return;
     this.postStall = false;
+    this.crashImpactDone = false;
     try { this._severAll(); } catch (err) { console.warn("[IRON THUNDER] sever on destroy failed:", err); }
     if (this.vaporCone?.mesh) this.vaporCone.mesh.visible = false;
     super.destroy(attacker);
+  }
+
+  _updateBurnStumps(dt) {
+    if (!this.burnStumps?.length) return;
+    this.object.updateMatrixWorld();
+    const pos = new THREE.Vector3();
+    for (let i = this.burnStumps.length - 1; i >= 0; i--) {
+      const st = this.burnStumps[i];
+      st.t -= dt;
+      if (st.t <= 0) { this.burnStumps.splice(i, 1); continue; }
+      st.acc -= dt;
+      if (st.acc <= 0) {
+        st.acc = 0.07;
+        pos.copy(st.local).applyMatrix4(this.object.matrixWorld);
+        this.game.effects.breakSmoke(pos, 1.0);
+        if (Math.random() < 0.6) this.game.effects.fire(pos, 1.1);
+      }
+    }
   }
 
   _updateCrash(dt) {
@@ -1103,10 +1132,20 @@ export class Plane extends Vehicle {
       this.position.y = ground + 0.8;
       this.crashVel.set(0, 0, 0);
       this.crashSpin.multiplyScalar(0.9);
+      if (!this.crashImpactDone) {
+        // The burning wreck hits the ground: a second explosion + blast.
+        this.crashImpactDone = true;
+        const c = this.position.clone();
+        c.y = ground + 1.2;
+        this.game.effects.explosion(c, 1.9, true);
+        this.game.audio.explosion(this.isPlayer ? 0.8 : 0.55);
+        this.game.applyBlast(c, 38, 480, this.lastAttacker);
+        this.game.effects._shake = Math.max(this.game.effects._shake || 0, 1.2);
+      }
     }
-    if (Math.random() < dt * 10 && this.crashTimer < 12) {
+    if (Math.random() < dt * 12 && this.crashTimer < 12) {
       const c = this.getCenter(new THREE.Vector3());
-      this.game.effects.damageSmoke(c, 1.1);
+      this.game.effects.breakSmoke(c, 1.2);
     }
   }
 
