@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>99A 分组检查</title>
+<style>
+  html,body{margin:0;height:100%;background:#101418;overflow:hidden;font:13px/1.4 "Segoe UI",sans-serif;color:#ccd}
+  #info{position:fixed;left:12px;top:10px;z-index:5;white-space:pre;background:#0008;padding:8px 10px;border-radius:6px}
+  #err{position:fixed;left:12px;bottom:10px;color:#f66;z-index:5;white-space:pre-wrap;max-width:90vw}
+</style>
+</head>
+<body>
+<div id="info">loading…</div>
+<div id="err"></div>
+<script type="importmap">
+{ "imports": { "three": "../vendor/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "../vendor/addons/loaders/GLTFLoader.js";
+
+const params = new URLSearchParams(location.search);
+const camView = params.get("view") || "front34";
+const tYaw = parseFloat(params.get("yaw") || "0");
+const tPitch = parseFloat(params.get("pitch") || "0");
+const showGroups = params.get("groups") !== "0";
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1f24);
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x35322c, 2.2));
+const sun = new THREE.DirectionalLight(0xfff2dd, 2.4);
+sun.position.set(6, 10, 8);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0x9fc4ff, 0.9);
+fill.position.set(-8, 4, -6);
+scene.add(fill);
+
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 200);
+const views = {
+  front34: [9, 5.2, 11],
+  rear34: [-9, 5.2, -11],
+  side: [14, 3.2, 0],
+  top: [0.01, 16, 0.01],
+  front: [0, 3, 15],
+  close: [4.2, 3.2, 6.5]
+};
+camera.position.set(...(views[camView] || views.front34));
+camera.lookAt(0, 1.6, 0.6);
+
+const grid = new THREE.GridHelper(40, 40, 0x2a3a46, 0x1d2830);
+scene.add(grid);
+const axes = new THREE.AxesHelper(4);
+scene.add(axes);
+
+const info = document.getElementById("info");
+const errBox = document.getElementById("err");
+window.__ready = false;
+window.__error = null;
+
+const TZ = parseFloat(params.get("tz") || "-2.75");
+const TY1 = parseFloat(params.get("ty1") || "1.95");
+
+function classify(min, max) {
+  const sx = max.x - min.x, sy = max.y - min.y, sz = max.z - min.z;
+  const cx = (min.x + max.x) / 2, cy = (min.y + max.y) / 2;
+  // main gun tube: thin, far forward (plus the muzzle cap at the tip)
+  if (Math.abs(cx) < 0.4 && min.z > 1.0 && sz > 2.0 && sx < 0.6) return "barrel";
+  if (min.z > 5.4 && Math.abs(min.x) < 0.3 && Math.abs(max.x) < 0.3) return "barrel";
+  if (cy > 1.35 && min.x > -1.9 && max.x < 1.9 && sx < 2.5 && min.z > TZ && max.z < 2.9 && max.y > TY1) return "turret";
+  return "hull";
+}
+
+const RAW = params.get("raw") === "1";
+
+new GLTFLoader().load("../assets/ztz99a/scene.gltf", gltf => {
+  try {
+    const root = gltf.scene;
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+
+    if (RAW) {
+      scene.add(root);
+      let skinned = 0;
+      root.traverse(o => { if (o.isSkinnedMesh) skinned++; });
+      info.textContent = `RAW mode: ${size.x.toFixed(2)} x ${size.y.toFixed(2)} x ${size.z.toFixed(2)}  skinned=${skinned}`;
+      window.__stats = { raw: true, size: size.toArray(), skinned };
+      window.__ready = true;
+      return;
+    }
+
+    const parts = [];
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      // GLTFLoader trusts the accessor min/max, which this asset gets wrong.
+      // Recompute from the actual vertex data before measuring anything.
+      o.geometry.computeBoundingBox();
+      const b = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld);
+      parts.push({ mesh: o, box: b, cls: classify(b.min, b.max) });
+    });
+
+    // The asset stacks several LOD shells on top of each other (identical
+    // bounds, different triangle counts), which z-fights.  Keep the densest.
+    const dedup = params.get("dedup") !== "0";
+    if (dedup) {
+      const key = p => [p.box.min.x, p.box.min.y, p.box.min.z, p.box.max.x, p.box.max.y, p.box.max.z]
+        .map(v => v.toFixed(2)).join("|");
+      const byKey = new Map();
+      for (const p of parts) {
+        const k = key(p);
+        const prev = byKey.get(k);
+        const tris = p.mesh.geometry.index ? p.mesh.geometry.index.count : p.mesh.geometry.attributes.position.count;
+        if (!prev) byKey.set(k, { p, tris });
+        else if (tris > prev.tris) { prev.p = p; prev.tris = tris; }
+      }
+      const keep = new Set([...byKey.values()].map(v => v.p));
+      const dropped = parts.length - keep.size;
+      parts.length = 0;
+      for (const p of keep) parts.push(p);
+      info.dataset.dedup = `dropped ${dropped}`;
+    }
+
+    // Fixed pivot points measured from the source model.
+    const TURRET_PIVOT = new THREE.Vector3(0, 1.49, 0);
+    const BARREL_PIVOT = new THREE.Vector3(0, 1.76, 1.30);
+    const S = 1.0;
+
+    const outer = new THREE.Group();
+    outer.scale.setScalar(S);
+    scene.add(outer);
+    const hullGroup = new THREE.Group();
+    const turretPivot = new THREE.Group();
+    turretPivot.position.copy(TURRET_PIVOT);
+    const barrelPivot = new THREE.Group();
+    barrelPivot.position.copy(BARREL_PIVOT).sub(TURRET_PIVOT);
+    outer.add(hullGroup, turretPivot);
+    turretPivot.add(barrelPivot);
+
+    const colHull = new THREE.Color(0x8a8f96);
+    const colTurret = new THREE.Color(0x4d8dd6);
+    const colBarrel = new THREE.Color(0x59b86a);
+    const counter = { hull: 0, turret: 0, barrel: 0 };
+    const tris = { hull: 0, turret: 0, barrel: 0 };
+
+    for (const p of parts) {
+      const cls = p.cls;
+      const parent = cls === "hull" ? hullGroup : cls === "turret" ? turretPivot : barrelPivot;
+      const offset = cls === "hull" ? new THREE.Vector3() : cls === "turret" ? TURRET_PIVOT : BARREL_PIVOT;
+
+      // Bake the source world transform into a fresh geometry, then move it
+      // into the local space of its pivot group.
+      const mesh = p.mesh;
+      const geo = mesh.geometry.clone();
+      mesh.userData.det = mesh.matrixWorld.determinant();
+      geo.applyMatrix4(mesh.matrixWorld);
+      // A mirrored (negative-determinant) node flips triangle winding, so the
+      // baked copy must restore the front faces or it shades inside-out.
+      if (mesh.userData.det < 0) {
+        if (!geo.index) {
+          const n = geo.attributes.position.count;
+          const arr = new Uint32Array(n);
+          for (let i = 0; i < n; i++) arr[i] = i;
+          geo.setIndex(new THREE.BufferAttribute(arr, 1));
+        }
+        const idx = geo.index.array;
+        for (let i = 0; i < idx.length; i += 3) {
+          const t = idx[i + 1];
+          idx[i + 1] = idx[i + 2];
+          idx[i + 2] = t;
+        }
+        geo.index.needsUpdate = true;
+      }
+      geo.translate(-offset.x, -offset.y, -offset.z);
+      mesh.geometry = geo;
+      mesh.matrix.identity();
+      mesh.position.set(0, 0, 0);
+      mesh.quaternion.identity();
+      mesh.scale.set(1, 1, 1);
+      parent.add(mesh);
+      const count = geo.index ? geo.index.count / 3 : geo.attributes.position.count / 3;
+      counter[cls] += 1;
+      tris[cls] += count;
+      if (showGroups) {
+        const mat = new THREE.MeshStandardMaterial({
+          color: cls === "hull" ? colHull : cls === "turret" ? colTurret : colBarrel,
+          roughness: 0.62, metalness: 0.18
+        });
+        p.mesh.material = mat;
+      }
+      p.mesh.castShadow = true;
+      p.mesh.receiveShadow = true;
+      if (params.get("ds") === "1") {
+        const ms = Array.isArray(p.mesh.material) ? p.mesh.material : [p.mesh.material];
+        ms.forEach(m => { if (m) m.side = THREE.DoubleSide; });
+      }
+    }
+
+    // Apply turret yaw / barrel pitch from query for visual verification.
+    turretPivot.rotation.y = tYaw;
+    barrelPivot.rotation.x = tPitch;
+
+    camera.position.set(...(views[camView] || views.front34));
+    camera.lookAt(0, 1.8, 0.4);
+
+    const box2 = new THREE.Box3().setFromObject(outer);
+    const s2 = box2.getSize(new THREE.Vector3());
+    info.textContent =
+      `parts  hull ${counter.hull}  turret ${counter.turret}  barrel ${counter.barrel}\n` +
+      `tris   hull ${tris.hull}  turret ${tris.turret}  barrel ${tris.barrel}\n` +
+      `bbox   ${s2.x.toFixed(2)} x ${s2.y.toFixed(2)} x ${s2.z.toFixed(2)} m\n` +
+      `source bbox min ${box.min.toArray().map(v => v.toFixed(2)).join(",")} max ${box.max.toArray().map(v => v.toFixed(2)).join(",")}`;
+    window.__stats = { counter, tris, size: s2.toArray(), sourceMin: box.min.toArray(), sourceMax: box.max.toArray() };
+    window.__parts = parts.map(p => ({
+      name: p.mesh.name || "",
+      cls: p.cls,
+      tris: p.mesh.geometry.index ? p.mesh.geometry.index.count / 3 : p.mesh.geometry.attributes.position.count / 3,
+      min: p.box.min.toArray().map(v => +v.toFixed(3)),
+      max: p.box.max.toArray().map(v => +v.toFixed(3))
+    }));
+    window.__ready = true;
+  } catch (e) {
+    window.__error = String(e && e.stack || e);
+    errBox.textContent = window.__error;
+  }
+}, undefined, e => {
+  window.__error = String(e);
+  errBox.textContent = window.__error;
+});
+
+function loop() {
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+loop();
+
+const _rc = new THREE.Raycaster();
+window.__pick = (px, py) => {
+  _rc.setFromCamera(new THREE.Vector2((px / innerWidth) * 2 - 1, -(py / innerHeight) * 2 + 1), camera);
+  const hits = _rc.intersectObjects(scene.children, true);
+  return hits.slice(0, 6).map(h => {
+    let chain = [];
+    let o = h.object;
+    while (o && chain.length < 6) { chain.push(o.name || o.type); o = o.parent; }
+    return { name: h.object.name, type: h.object.type, dist: +h.distance.toFixed(2), point: h.point.toArray().map(v => +v.toFixed(2)), chain, side: h.object.material?.side, det: h.object.userData?.det, mat: h.object.material?.name };
+  });
+};
+
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+Model Information:
+* title:	[OD]ZTZ-99AG 99A改型 过渡用主战坦克
+* source:	https://sketchfab.com/3d-models/odztz-99ag-99a-c0f6f0da3ba34202bedde937fc136ecc
+* author:	EXcalibur117 (https://sketchfab.com/EXcalibur117)
+
+Model License:
+* license type:	SKETCHFAB Standard (https://sketchfab.com/licenses)
+* requirements:	Under basic restrictions, use worldwide, on all types of media, commercially or not, and in all types of derivative works

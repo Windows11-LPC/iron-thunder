@@ -1,0 +1,15 @@
+Sky Flash Missile
+=================
+
+Author:  Lame3D models  (https://sketchfab.com/Lame3dModels)
+Source:  https://sketchfab.com/3d-models/sky-flash-missle-4a5ca7ad65ad457bbfd95a8915d9c62f
+License: CC BY 4.0  (https://creativecommons.org/licenses/by/4.0/)
+
+Downloaded as `missle.glb` (source spelling) for IRON THUNDER.  It is used as
+the visual stand-in for the PL-15 / PL-16 / PL-17 air-to-air missile loadout;
+it is not presented as an accurate PL-series model.
+
+Runtime modifications: the legacy specular-glossiness diffuse texture is
+mapped onto a standard material, the model is scaled non-uniformly to a 3.6 m
+length / 0.81 m fin span, and its origin is centred.  No geometry or texture
+pixels were edited.

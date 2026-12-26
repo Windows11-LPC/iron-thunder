@@ -1,0 +1,13 @@
+node_modules/
+.tools/
+.edge-profile/
+*.log
+test-*.png
+check-*.png
+debug-*.png
+final-shots/
+
+ref/
+screenshots/
+*.webp
+

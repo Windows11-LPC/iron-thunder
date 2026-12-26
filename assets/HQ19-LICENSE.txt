@@ -1,0 +1,7 @@
+﻿HQ-19 air defence system — by Chenzoss (Sketchfab)
+Source: https://sketchfab.com/3d-models/hq-19-air-defence-system-a1e765bed9814e7cafda462e9dfd8c68
+License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+Attribution required.
+
+Local file: assets/HQ19.glb
+Runtime: scaled to 11.0 m length, centred on the origin, no geometry edits.

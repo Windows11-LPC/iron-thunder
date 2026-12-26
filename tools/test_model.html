@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>ZTZ-99A 模型验证</title>
+<style>html,body{margin:0;height:100%;background:#12171b;overflow:hidden}canvas{display:block}</style>
+</head>
+<body>
+<script type="importmap">
+{ "imports": { "three": "../vendor/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { preloadZTZ99A, buildZTZ99AModel } from "../src/vehicles/ZTZ99AModel.js";
+
+const params = new URLSearchParams(location.search);
+const yaw = parseFloat(params.get("yaw") || "0");
+const pitch = parseFloat(params.get("pitch") || "0");
+const view = params.get("view") || "front34";
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x141a1f);
+scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x30302a, 2.0));
+const sun = new THREE.DirectionalLight(0xfff2dd, 2.6);
+sun.position.set(8, 14, 6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -14; sun.shadow.camera.right = 14;
+sun.shadow.camera.top = 14; sun.shadow.camera.bottom = -14;
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0x9fc4ff, 0.8);
+fill.position.set(-9, 5, -7);
+scene.add(fill);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 300);
+const views = { front34: [10, 5.6, 12], rear34: [-10, 5.6, -12], side: [15, 3.6, 0], front: [0, 3.4, 16], close: [4.6, 3.4, 7] };
+camera.position.set(...(views[view] || views.front34));
+camera.lookAt(0, 1.9, 0.6);
+
+const grid = new THREE.GridHelper(60, 60, 0x2b3a45, 0x1d262d);
+scene.add(grid);
+
+window.__ready = false;
+preloadZTZ99A().then(() => {
+  const root = buildZTZ99AModel();
+  scene.add(root);
+  const refs = root.userData.refs;
+  refs.turret.rotation.y = yaw;
+  refs.barrelPivot.rotation.x = -pitch;
+  let meshes = 0, tris = 0;
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    meshes++;
+    const idx = o.geometry.index;
+    tris += idx ? idx.count / 3 : o.geometry.attributes.position.count / 3;
+  });
+  const box = new THREE.Box3().setFromObject(root);
+  window.__stats = { meshes, tris, size: box.getSize(new THREE.Vector3()).toArray(), refs: Object.keys(refs) };
+  window.__ready = true;
+}).catch(err => {
+  window.__error = String(err);
+  document.body.textContent = String(err);
+});
+
+function loop() { renderer.render(scene, camera); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>

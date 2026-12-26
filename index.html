@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0b0e0c">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0d0a'/%3E%3Cpath d='M4 22h24v5H4zM7 17h14l4-7H11zM21 12h8v3h-8z' fill='%23d0d94f'/%3E%3C/svg%3E">
+  <title>IRON THUNDER · 钢铁雷霆</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app">
+    <!-- ============================ HANGAR ============================ -->
+    <section id="hangar-screen" class="screen active">
+      <div class="hangar-bg">
+        <div class="hangar-glow"></div>
+        <div class="hangar-grid"></div>
+        <div class="hangar-vignette"></div>
+      </div>
+
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark"><span></span><span></span><span></span></div>
+          <div class="brand-text">
+            <div class="brand-title">IRON THUNDER</div>
+            <div class="brand-sub">钢铁雷霆 · 联合作战框架</div>
+          </div>
+        </div>
+        <nav class="topnav">
+          <button class="topnav-item active">车库</button>
+          <button class="topnav-item" data-soon="科技树">科技树</button>
+          <button class="topnav-item" data-soon="乘员组">乘员组</button>
+          <button class="topnav-item" data-soon="涂装">涂装</button>
+          <button id="model-settings-tab" class="topnav-item" type="button">设置</button>
+          <button id="net-btn" class="topnav-item" type="button">联机</button>
+        </nav>
+        <div class="account">
+          <div class="currency"><i>◆</i> 128,450</div>
+          <div class="currency"><i>✦</i> 8,920</div>
+          <div class="profile">
+            <div class="avatar">LT</div>
+            <div class="profile-text"><b>Lieutenant</b><span>等级 14 · 测试指挥官</span></div>
+          </div>
+        </div>
+      </header>
+
+      <main class="hangar-main">
+        <section id="settings-screen" class="model-screen hidden">
+          <div class="model-screen-inner">
+            <header class="model-screen-head">
+              <div>
+                <span class="eyebrow">SETTINGS</span>
+                <h2>设置</h2>
+                <p>图形与模型加载选项，修改后立即生效并自动保存。</p>
+              </div>
+            </header>
+
+            <div class="settings-section">
+              <h3>图形</h3>
+              <label class="ms-row on">
+                <span>渲染分辨率</span>
+                <select id="set-pixel-ratio" class="settings-select">
+                  <option value="0.5">50%（省电）</option>
+                  <option value="0.75">75%</option>
+                  <option value="1">100%</option>
+                  <option value="1.25">125%</option>
+                  <option value="1.5">150%</option>
+                </select>
+              </label>
+              <label class="ms-row on">
+                <span>阴影</span>
+                <input type="checkbox" id="set-shadows">
+              </label>
+            </div>
+
+            <div class="settings-section">
+              <h3>模型加载</h3>
+              <p class="settings-note">关闭后该载具使用程序化模型，不加载对应 GLB 文件。</p>
+              <div id="ms-list" class="model-screen-list"></div>
+            </div>
+          </div>
+        </section>
+        <aside class="vehicle-rail panel">
+          <div class="rail-head">
+            <div>
+              <span class="eyebrow">LINEUP</span>
+              <h2>出击编成</h2>
+            </div>
+            <span class="count-pill">04</span>
+          </div>
+          <div id="vehicle-list" class="vehicle-list"></div>
+          <div class="rail-note">
+            <span class="dot"></span>
+            原型框架 · 数据为演示用途
+          </div>
+        </aside>
+
+        <section class="showcase">
+          <canvas id="hangar-canvas"></canvas>
+
+          <div class="showcase-tl">
+            <div class="mode-tag"><span class="pulse"></span><span id="hangar-mode">陆战 · 遭遇战</span></div>
+            <div class="map-tag">地图：白俄罗斯 · 河湾前哨</div>
+          </div>
+
+          <div class="showcase-watermark">THUNDER</div>
+
+          <div class="nameplate">
+            <div class="nameplate-top">
+              <span id="hangar-nation" class="nation">SOVIET UNION</span>
+              <span id="hangar-br" class="battle-rating">BR 5.7</span>
+            </div>
+            <h1 id="hangar-name">T-34-85</h1>
+            <div class="nameplate-sub">
+              <span id="hangar-role">中型坦克</span>
+              <i></i>
+              <span id="hangar-code">OBJECT 135</span>
+            </div>
+          </div>
+
+          <div class="drag-hint"><span class="mouse-icon"></span>拖动旋转 · 滚轮缩放 · 双击归位</div>
+
+          <div class="showcase-actions">
+            <div class="loadout">
+              <span class="eyebrow">SELECTED LOADOUT</span>
+              <div id="hardpoint-panel" class="hardpoint-panel hidden"></div>
+              <div class="loadout-row">
+                <span class="ammo-icon"></span>
+                <span id="hangar-loadout">85 mm BR-365 · 56 发</span>
+              </div>
+            </div>
+            <button id="deploy-btn" class="deploy-btn">
+              <span class="deploy-main"><span id="deploy-label">加入战斗</span></span>
+              <span class="deploy-sub">ENTER BATTLE</span>
+            </button>
+          </div>
+        </section>
+
+        <aside class="details panel">
+          <div class="details-head">
+            <div>
+              <span class="eyebrow">VEHICLE ANALYSIS</span>
+              <h2>载具数据</h2>
+            </div>
+            <span class="service-tag">READY</span>
+          </div>
+
+          <p id="hangar-desc" class="vehicle-desc">可靠的中型坦克，兼顾火力、机动与生产性。利用地形侧翼包抄，避免正面硬换。</p>
+
+          <div class="stat-block">
+            <div class="stat-row" data-stat="firepower">
+              <div class="stat-label"><span>火力</span><b id="stat-firepower-val">78</b></div>
+              <div class="stat-track"><div class="stat-fill"></div></div>
+            </div>
+            <div class="stat-row" data-stat="protection">
+              <div class="stat-label"><span>防护</span><b id="stat-protection-val">62</b></div>
+              <div class="stat-track"><div class="stat-fill"></div></div>
+            </div>
+            <div class="stat-row" data-stat="mobility">
+              <div class="stat-label"><span>机动</span><b id="stat-mobility-val">82</b></div>
+              <div class="stat-track"><div class="stat-fill"></div></div>
+            </div>
+          </div>
+
+          <div class="spec-grid">
+            <div class="spec"><span>主武器</span><b id="spec-weapon">85 mm ZiS-S-53</b></div>
+            <div class="spec"><span>最大速度</span><b id="spec-speed">55 km/h</b></div>
+            <div class="spec"><span>车体装甲</span><b id="spec-armor">45 / 45 / 45 mm</b></div>
+            <div class="spec"><span>装填时间</span><b id="spec-reload">7.1 s</b></div>
+            <div class="spec"><span>炮塔转速</span><b id="spec-turret">18 °/s</b></div>
+            <div class="spec"><span>乘员</span><b id="spec-crew">5 人</b></div>
+          </div>
+
+          <div class="damage-preview">
+            <div class="preview-head"><span>防护剖面</span><span>APHE / APCR</span></div>
+            <div class="armor-sketch">
+              <div class="armor-hull"></div>
+              <div class="armor-turret"></div>
+              <div class="armor-arrow"></div>
+              <span class="armor-value" id="armor-front-value">90</span>
+            </div>
+          </div>
+
+          <div class="framework-note">
+            <span class="eyebrow">FRAMEWORK FEATURES</span>
+            <ul>
+              <li><span>01</span> 模块化装甲与乘员损伤</li>
+              <li><span>02</span> 弹道下坠 / 跳弹 / 穿深衰减</li>
+              <li><span>03</span> 可复用的载具与 AI 组件</li>
+            </ul>
+          </div>
+        </aside>
+      </main>
+
+      <footer class="hangar-footer">
+        <div class="footer-tabs">
+          <button class="footer-tab active">载具</button>
+          <button class="footer-tab" data-soon="研发">研发</button>
+          <button class="footer-tab" data-soon="涂装">外观</button>
+          <button class="footer-tab" data-soon="录像">录像</button>
+        </div>
+        <div class="footer-meta">
+          <span>BUILD 0.3.08 · WEBGL2</span>
+          <span class="sep"></span>
+          <span>本地沙盒</span>
+          <span class="sep"></span>
+          <span>鼠标点击进入战斗</span>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ============================ BATTLE ============================ -->
+    <section id="battle-screen" class="screen">
+      <canvas id="game-canvas"></canvas>
+
+      <div id="hud" class="hud tank-mode hidden">
+        <div class="hud-grain"></div>
+
+        <div class="hud-top">
+          <div class="team-block blue">
+            <div class="team-flag"></div>
+            <div class="team-info"><span class="team-label">蓝队 · ALLIES</span><b id="blue-tickets">900</b></div>
+          </div>
+          <div class="battle-center">
+            <div class="timer-row">
+              <span id="battle-mode-label">遭遇战 · 河湾前哨</span>
+              <b id="battle-timer">10:00</b>
+              <span id="battle-weather">晴 · 15:40</span>
+            </div>
+            <div class="cap-wrap">
+              <div class="cap-caption"><span id="cap-label">争夺据点 A</span><span id="cap-status">未占领</span></div>
+              <div class="cap-track"><div id="cap-fill" class="cap-fill"></div><div class="cap-center"></div></div>
+            </div>
+          </div>
+          <div class="team-block red">
+            <div class="team-info"><span class="team-label">红队 · AXIS</span><b id="red-tickets">900</b></div>
+            <div class="team-flag"></div>
+          </div>
+          <div class="hud-actions">
+            <button id="audio-btn" class="icon-btn" title="声音">♪</button>
+            <button id="help-btn" class="icon-btn" title="帮助 (H)">?</button>
+            <button id="pause-btn" class="icon-btn" title="暂停 (Esc)">Ⅱ</button>
+          </div>
+        </div>
+
+        <canvas id="compass" class="compass" width="420" height="34"></canvas>
+
+        <div id="kill-feed" class="kill-feed"></div>
+
+        <div id="target-markers" class="target-markers"></div>
+
+        <div id="guide-marker" class="guide-marker hidden">
+          <div class="gm-diamond"></div>
+          <div class="gm-label">引导针</div>
+        </div>
+
+        <div id="nose-marker" class="nose-marker hidden">
+          <div class="nm-ring"></div>
+          <div class="nm-label">机头</div>
+        </div>
+
+        <div id="damage-direction" class="damage-direction"></div>
+
+        <div id="impact-marker" class="impact-marker hidden">
+          <div class="im-dot"></div>
+          <div class="im-dist" id="impact-dist"></div>
+          <div class="im-box">
+            <b id="impact-verdict">弹着点</b>
+            <span id="impact-detail"></span>
+          </div>
+        </div>
+
+        <div id="missile-warning" class="missile-warning hidden">⚠ 导弹来袭</div>
+        <div id="nuke-prompt" class="nuke-prompt hidden"><span class="nuke-icon">☢</span> <b>战术核弹已就绪</b> · 按 <kbd>N</kbd> 换乘强五D</div>
+        <div id="nuke-flash" class="nuke-flash"></div>
+
+        <div id="radar-panel" class="radar-panel hidden"></div>
+
+        <div class="crosshair-shell">
+          <div id="crosshair" class="crosshair">
+            <div class="ch-line ch-t"></div>
+            <div class="ch-line ch-b"></div>
+            <div class="ch-line ch-l"></div>
+            <div class="ch-line ch-r"></div>
+            <div class="ch-dot"></div>
+            <div class="ch-ring"></div>
+            <svg id="reload-ring" viewBox="0 0 100 100">
+              <circle class="rr-bg" cx="50" cy="50" r="44"></circle>
+              <circle id="reload-circle" class="rr-fg" cx="50" cy="50" r="44"></circle>
+            </svg>
+          </div>
+          <div id="hitmarker" class="hitmarker"><span></span><span></span><span></span><span></span></div>
+          <div id="hit-message" class="hit-message"></div>
+          <div id="lock-warning" class="lock-warning">⚠ 注意后方</div>
+        </div>
+
+        <div id="center-message" class="center-message"></div>
+
+        <div class="bottom-left">
+          <div class="minimap-panel">
+            <div class="minimap-head"><span>战术地图</span><b id="grid-coord">F4</b></div>
+            <canvas id="minimap" width="210" height="210"></canvas>
+            <div class="minimap-legend">
+              <span><i class="lg-blue"></i>友军</span>
+              <span><i class="lg-red"></i>敌军</span>
+              <span><i class="lg-cap"></i>据点</span>
+            </div>
+          </div>
+          <div class="controls-hint">
+            <span><kbd>A</kbd><kbd>D</kbd> 左 / 右转</span>
+            <span><kbd>鼠标</kbd> 瞄准</span>
+            <span><kbd>左键</kbd> 开火</span>
+            <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 弹种</span>
+            <span><kbd>右键</kbd> 瞄准镜</span>
+            <span>落点色：绿可穿 / 黄跳弹 / 红不可穿</span>
+          </div>
+          <div class="controls-hint plane-controls-hint">
+            <span><kbd>鼠标</kbd> 移动引导针 · 机头追随</span>
+            <span><kbd>A</kbd><kbd>D</kbd> 滚转</span>
+            <span><kbd>W</kbd><kbd>S</kbd> 油门</span>
+            <span><kbd>Shift</kbd> 加力</span>
+            <span><kbd>左键</kbd> 射击</span>
+            <span><kbd>空格</kbd> 投弹</span>
+            <span><kbd>R</kbd> 导弹</span>
+            <span><kbd>C</kbd> 干扰弹</span>
+          </div>
+        </div>
+
+        <div class="bottom-center">
+          <div id="tank-gauge" class="vehicle-gauge tank-mode-content">
+            <div class="gauge-side">
+              <span>SPEED</span>
+              <b><em id="speed-val">0</em><small>km/h</small></b>
+              <div class="gear-row"><i id="gear-val">N</i><span>档位</span></div>
+            </div>
+            <div class="gauge-center">
+              <div class="ammo-row">
+                <span class="shell-icon"></span>
+                <div><b id="ammo-val">56</b><span id="ammo-type-label">发 · APHE</span></div>
+              </div>
+              <div class="reload-row"><span>装填</span><div class="reload-track"><i id="reload-bar"></i></div><b id="reload-time">7.1</b></div>
+              <div class="ammo-types" id="tank-ammo-types"></div>
+              <div class="module-strip" id="tank-module-strip">
+                <span data-mod="engine">引擎</span><span data-mod="tracks">履带</span><span data-mod="gun">火炮</span><span data-mod="turret">炮塔</span>
+              </div>
+            </div>
+            <div class="gauge-side right">
+              <span>HULL</span>
+              <b class="small-value" id="hull-angle">0°</b>
+              <div class="compass-mini"><i id="hull-dir">N</i></div>
+            </div>
+          </div>
+
+          <div id="plane-gauge" class="vehicle-gauge plane-mode-content hidden">
+            <div class="gauge-side">
+              <span>ALTITUDE</span>
+              <b><em id="alt-val">1200</em><small>m</small></b>
+              <div class="gear-row"><i id="throttle-val">75</i><span>% 油门</span></div>
+            </div>
+            <div class="gauge-center">
+              <div class="ammo-row">
+                <span class="mg-icon">✶</span>
+                <div><b id="plane-ammo-val">1880</b><span>发 · .50 CAL</span></div>
+              </div>
+              <div class="reload-row"><span>机体</span><div class="reload-track"><i id="plane-health-bar"></i></div><b id="plane-health-val">100</b></div>
+              <div class="module-strip" id="plane-module-strip">
+                <span data-mod="engine">引擎</span><span data-mod="wingL">左翼</span><span data-mod="wingR">右翼</span><span data-mod="bomb">挂载</span>
+              </div>
+              <div id="missile-row" class="missile-row hidden">
+                <div class="missile-title"><span>空空导弹</span><b id="missile-name">PL-15</b></div>
+                <div id="missile-counts" class="missile-counts"></div>
+                <div id="lock-state" class="lock-state">搜索目标</div>
+                <div id="stealth-row" class="stealth-row" style="display:none"><span>隐身</span><b id="stealth-val">0.42</b><em id="stealth-note">无外挂</em></div>
+                <div class="flare-line"><span>红外干扰弹</span><b id="flare-count">×30</b><em>C 释放</em></div>
+              </div>
+            </div>
+            <div class="gauge-side right">
+              <span>AIRSPEED</span>
+              <b><em id="ias-val">430</em><small>km/h</small></b>
+              <div class="gear-row"><i id="g-load">1.0</i><span>G</span></div>
+              <div class="gear-row"><i id="aoa-limiter-val">ON</i><span>攻角限制器</span></div>
+            </div>
+          </div>
+
+          <div id="plane-horizon" class="plane-horizon hidden">
+            <div class="horizon-inner"></div>
+            <div class="horizon-center"></div>
+            <div class="horizon-labels"><span id="pitch-label">0°</span><span id="roll-label">0°</span></div>
+          </div>
+        </div>
+
+        <div class="bottom-right">
+          <div class="damage-panel">
+            <div class="damage-head"><span>载具状态</span><span id="vehicle-status">运作正常</span></div>
+            <div class="damage-body">
+              <div class="tank-silhouette" id="tank-silhouette">
+                <div class="sil-hull"></div>
+                <div class="sil-turret"></div>
+                <div class="sil-barrel"></div>
+                <div class="sil-track left"></div>
+                <div class="sil-track right"></div>
+                <i class="hit-dot" style="left:55%;top:38%"></i>
+              </div>
+              <div class="plane-silhouette">
+                <div class="ps-wing"></div>
+                <div class="ps-body"></div>
+                <div class="ps-tail"></div>
+                <i class="hit-dot" style="left:52%;top:44%"></i>
+              </div>
+              <div class="crew-list" id="crew-list">
+                <div data-crew="commander"><i></i><span>车长</span></div>
+                <div data-crew="gunner"><i></i><span>炮手</span></div>
+                <div data-crew="driver"><i></i><span>驾驶员</span></div>
+                <div data-crew="loader"><i></i><span>装填手</span></div>
+              </div>
+            </div>
+            <div class="damage-meta"><span>结构</span><b id="structure-val">100%</b><span>损管</span><b id="repair-val">待命</b></div>
+          </div>
+          <div class="hint-bar"><kbd>H</kbd> 帮助 · <kbd>Esc</kbd> 鼠标释放</div>
+        </div>
+
+        <div id="help-overlay" class="help-overlay hidden">
+          <div class="help-card">
+            <div class="help-head"><span class="eyebrow">FIELD MANUAL</span><h2>操作手册</h2><button id="help-close" class="close-btn">×</button></div>
+            <div class="help-columns">
+              <div class="help-col" id="help-tank">
+                <h3>坦克</h3>
+                <div><kbd>W / S</kbd><span>前进 / 倒车</span></div>
+                <div><kbd>A / D</kbd><span>左转 / 右转（前进与倒车一致）</span></div>
+                <div><kbd>鼠标</kbd><span>旋转视角，炮塔跟随准星</span></div>
+                <div><kbd>左键</kbd><span>主炮开火</span></div>
+                <div><kbd>1 / 2 / 3</kbd><span>切换 APHE / APCR / HE</span></div>
+                <div><kbd>F</kbd><span>同轴机枪</span></div>
+                <div><kbd>右键</kbd><span>炮镜瞄准</span></div>
+                <div><kbd>补给</kbd><span>回到出生点蓝圈内停留：主炮每 0.55 秒恢复 1 发，机枪同时补满</span></div>
+                <div><kbd>红旗-19</kbd><span>雷达自动锁定敌机，左键发射 HQ-19；导弹 8 发，回出生点补给</span></div>
+              </div>
+              <div class="help-col" id="help-plane">
+                <h3>飞机</h3>
+                <div><kbd>鼠标</kbd><span>移动引导针，机头会转向并追上引导针（可越过垂直翻过顶部，鼠标向上始终对应引导针向上）</span></div>
+                <div><kbd>音爆云</kbd><span>加力越过音速（约 240 m/s）时，机头到机翼周围出现体积雾锥（凝结云）与翼尖涡流，回落亚音速后消散</span></div>
+                <div><kbd>着陆</kbd><span>低空接近地形只提示、不自动拉起；姿态平稳、下降率小即可触地滑跑，W 加速后拉起可再次起飞</span></div>
+                <div><kbd>A / D</kbd><span>滚转：机身左右倾斜，不改变机头方向，松开后保持姿态</span></div>
+                <div><kbd>W / S</kbd><span>油门 0–100%（松开后保持当前档位）</span></div>
+                <div><kbd>左键</kbd><span>机枪 / 机炮</span></div>
+                <div><kbd>空格</kbd><span>投掷炸弹</span></div>
+                <div><kbd>1 / 2 / 3 / 4</kbd><span>选择 PL-15 / 16 / 17（雷达）与 PL-10（红外）</span></div>
+                <div><kbd>Ctrl + Alt</kbd><span>导弹解锁 / 上锁（默认上锁，解锁后才能发射）</span></div>
+                <div><kbd>Ctrl + X</kbd><span>发射已锁定的空空导弹（R 也可）</span></div>
+                <div><kbd>Ctrl + U</kbd><span>解除 / 开启攻角限制器：解除后可做更大攻角机动，掉速更快、过载更高</span></div>
+                <div><kbd>G</kbd><span>格斗模式（J-20）：两侧弹舱门打开 → PL-10 伸出舱外 → 舱门重新关上；再按 G 收回侧弹舱</span></div>
+                <div><kbd>Ctrl + F</kbd><span>自由视角：鼠标绕飞机旋转（滚轮缩放），此时用键盘飞：← / → 转弯、↑ / ↓ 俯仰、W / S 油门、A / D 滚转；再按 Ctrl+F 回到追尾视角</span></div>
+                <div><kbd>← →</kbd><span>方向键也可以直接飞：← / → 转弯，↑ / ↓ 俯仰（普通追尾视角下同样可用）</span></div>
+                <div><kbd>失速机动</kbd><span>Ctrl+U 解除限制器不会自动失速：只有持续拉杆、要求超过限制器转率上限才会累积攻角，超过临界攻角后才进入失速（钟摆；A/D 落叶飘）。低速时操纵面权限很小，推杆不保证改出；需要加油门增速并让机头重新对准气流。Su-35 的矢量推力可容忍更大攻角</span></div>
+                <div><kbd>部件断裂</kbd><span>机翼 / 尾翼被命中会直接断开坠落，残片落地二次爆炸；机身中弹会同时炸断机翼与尾翼</span></div>
+                <div><kbd>可动翼面</kbd><span>J-20：鸭翼随俯仰偏转、主翼后缘随滚转/俯仰差动、整个垂尾（含下段）随偏航整体摆动（尾翼下方固定的腹鳍/机尾结构不动）；腹部主弹舱为双折叠舱门（两边各两片），发射内舱弹打开露出凹陷弹舱与 4 枚 PL-15 实体模型；机身两侧进气口后方还有侧弹舱门（开时露出 PL-10 模型）</span></div>
+                <div><kbd>C</kbd><span>释放红外干扰弹：只骗红外弹，PL-15 等雷达弹不受影响</span></div>
+                <div><kbd>Shift</kbd><span>加力：推力与尾焰增强，最高 130%</span></div>
+              </div>
+            </div>
+            <div class="help-foot">击穿敌方核心模块、占领 A 点并消耗敌方票数即可获胜。载具被击毁后可重新部署。<br>准星靠近敌坦克会自动软锁定，落点标记吸附到车体：<b style="color:#99d97f">绿色=可击穿</b>，<b style="color:#e6c05d">黄色=跳弹风险</b>，<b style="color:#e07158">红色=无法击穿</b>。</div>
+          </div>
+        </div>
+
+        <div id="pause-overlay" class="overlay hidden">
+          <div class="modal">
+            <span class="eyebrow">TACTICAL PAUSE</span>
+            <h2>战斗暂停</h2>
+            <p>鼠标已释放。继续战斗将重新锁定视角。</p>
+            <div class="modal-actions">
+              <button id="resume-btn" class="primary-btn">继续战斗 <small>RESUME</small></button>
+              <button id="fallback-btn" class="ghost-btn">兼容模式进入（不锁定鼠标）</button>
+              <button id="quit-btn" class="ghost-btn">返回车库</button>
+            </div>
+            <div class="modal-note">提示：按 <kbd>H</kbd> 可随时查看操作手册</div>
+          </div>
+        </div>
+
+        <div id="death-overlay" class="overlay hidden">
+          <div class="death-card">
+            <span class="eyebrow">VEHICLE DESTROYED</span>
+            <h2>载具被击毁</h2>
+            <div class="death-stats">
+              <div><span>击毁者</span><b id="killer-name">—</b></div>
+              <div><span>本次得分</span><b id="death-score">0</b></div>
+              <div><span>重新部署</span><b id="respawn-timer">5.0</b></div>
+            </div>
+            <div class="respawn-bar"><i id="respawn-fill"></i></div>
+            <button id="respawn-btn" class="primary-btn" disabled>重新部署 <small>RESPAWN</small></button>
+          </div>
+        </div>
+
+        <div id="result-overlay" class="overlay hidden">
+          <div class="result-card">
+            <span class="eyebrow">BATTLE REPORT</span>
+            <h1 id="result-title">战斗胜利</h1>
+            <div class="result-ribbon" id="result-ribbon">BLUE TEAM VICTORY</div>
+            <div class="result-stats">
+              <div><span>击毁</span><b id="res-kills">0</b></div>
+              <div><span>助攻</span><b id="res-assists">0</b></div>
+              <div><span>占领得分</span><b id="res-cap">0</b></div>
+              <div><span>总得分</span><b id="res-score">0</b></div>
+            </div>
+            <div class="result-rewards"><span>战斗收益</span><b><i>✦</i> +2,840</b><b><i>◆</i> +12,600</b></div>
+            <button id="result-back-btn" class="primary-btn">返回车库 <small>BACK TO HANGAR</small></button>
+          </div>
+        </div>
+
+        <div id="loading-overlay" class="loading-overlay hidden">
+          <div class="loading-brand">IRON THUNDER</div>
+          <div class="loading-title">正在部署至河湾前哨</div>
+          <div class="loading-bar"><i id="loading-fill"></i></div>
+          <div class="loading-row"><span id="loading-status">生成地形与战术目标…</span><span id="loading-percent">0%</span></div>
+          <div class="loading-tip">提示：炮塔侧面装甲通常是最薄弱的部位。</div>
+          <div id="loading-error" class="loading-error hidden">
+            <div class="loading-error-title">部署失败</div>
+            <div id="loading-error-msg" class="loading-error-msg"></div>
+            <div class="loading-error-actions">
+              <button id="loading-retry-btn" class="ghost-btn">重试</button>
+              <button id="loading-back-btn" class="ghost-btn">返回车库</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="screen-fade" class="screen-fade"></div>
+    </section>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js" } }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+  <div id="net-modal" class="net-modal hidden">
+    <div class="net-card">
+      <div class="net-head"><b>联机大厅</b><button id="net-close" type="button">×</button></div>
+      <div class="net-row"><label>房间名</label><input id="net-room" value="iron" maxlength="24"></div>
+      <div class="net-row"><label>昵称</label><input id="net-name" value="玩家" maxlength="24"></div>
+      <div class="net-row"><label>服务器</label><input id="net-url" placeholder="ws://127.0.0.1:8124/ws" value="ws://127.0.0.1:8124/ws"></div>
+      <div class="net-actions">
+        <button id="net-host-btn" type="button">发起房间</button>
+        <button id="net-join-btn" type="button">加入房间</button>
+      </div>
+      <div id="net-status" class="net-status">未连接</div>
+      <div class="net-note">房主在局域网/Radmin VPN 内运行 <code>node server/server.mjs 8124</code>，其他人把服务器填成 <code>ws://&lt;房主Radmin IP&gt;:8124/ws</code> 后加入。</div>
+    </div>
+  </div>
+
+  <div id="loadout-editor" class="loadout-editor hidden" aria-hidden="true">
+    <div class="le-window" role="dialog" aria-modal="true" aria-label="挂载编辑">
+      <div class="le-head">
+        <div>
+          <span class="eyebrow">LOADOUT EDITOR</span>
+          <h2>挂载编辑 <em id="le-vehicle"></em></h2>
+        </div>
+        <button id="le-close" class="le-close" type="button" title="关闭">×</button>
+      </div>
+      <div class="le-body">
+        <aside class="le-col le-palette-col">
+          <div class="le-col-title">弹种 <small>拖到右侧挂位</small></div>
+          <div id="le-palette" class="le-palette"></div>
+          <div id="le-trash" class="le-trash"><b>取消外挂</b><span>把外挂挂位拖到这里</span></div>
+          <div class="le-actions">
+            <button id="le-clear-ext" type="button">全部取消外挂</button>
+            <button id="le-reset" type="button">恢复默认挂载</button>
+          </div>
+        </aside>
+        <section class="le-col le-slots-col">
+          <div class="le-col-title">挂位 <small>拖动更换 · 点击挂位循环切换</small></div>
+          <div id="le-slots" class="le-slots"></div>
+        </section>
+        <aside class="le-col le-summary-col">
+          <div class="le-col-title">当前挂载</div>
+          <div id="le-summary" class="le-summary"></div>
+          <div id="le-stats" class="le-stats"></div>
+          <div id="le-perf" class="le-perf"></div>
+        </aside>
+      </div>
+      <div class="le-foot">拖动弹种到挂位即可换装 · 外挂位拖到左侧「取消外挂」或放上「空挂架」即可取消 · 修改立即生效</div>
+    </div>
+  </div>
+</body>
+</html>

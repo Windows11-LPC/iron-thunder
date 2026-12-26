@@ -1,0 +1,7 @@
+﻿Chengdu J-20 — by 42manako (Sketchfab)
+Source: https://sketchfab.com/3d-models/chengdu-j-20-224b80788fd84ca2aff5cd0ec824f784
+License: CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/)
+Non-commercial use only. Attribution required.
+
+Local file: assets/J20.glb
+Runtime: scaled to 20.3 m length, centred, no geometry edits.

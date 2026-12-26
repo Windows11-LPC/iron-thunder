@@ -1,0 +1,1199 @@
+import * as THREE from "three";
+import { Vehicle } from "./Vehicle.js";
+import { clamp, damp, randomRange, wrapAngle } from "../core/Utils.js";
+import { MISSILES, MISSILE_ORDER } from "../data/vehicles.js";
+import { buildHardpointStore, canAttachStores } from "./Stores.js";
+import { computeLoadoutEffect } from "./LoadoutPerformance.js";
+import { VaporCone } from "../core/VolumetricClouds.js";
+import { splitAircraftParts } from "./AircraftDamage.js";
+
+const _forward = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _euler = new THREE.Euler();
+const _q = new THREE.Quaternion();
+const _guideAim = new THREE.Vector3();
+const _guideAxis = new THREE.Vector3();
+const _unitZ = new THREE.Vector3(0, 0, 1);
+const _worldUp = new THREE.Vector3(0, 1, 0);
+
+export class Plane extends Vehicle {
+  constructor(game, def, team, options = {}) {
+    super(game, def, team, options);
+    this.refs = this.model.userData.refs;
+    this.heading = options.heading ?? 0;
+    this.object.rotation.set(0, this.heading, 0);
+    this.object.position.y = options.position?.y ?? 110;
+
+    this.speed = options.speed ?? 135;
+    this.throttle = def.plane.throttle;
+    this.angular = new THREE.Vector3();
+    this.ctrlPitch = 0;
+    this.ctrlRoll = 0;
+    this.ctrlYaw = 0;
+    this.aimPoint = null;
+    this.gunTimer = 0;
+    this.gunSide = 0;
+    this.ammo = def.plane.ammo;
+    this.bombs = def.plane.bombs;
+    this.nukes = 0;
+    this.gLoad = 1;
+    this.outOfBounds = false;
+    this.crashTimer = 0;
+    this.crashSpin = new THREE.Vector3();
+    this.crashVel = new THREE.Vector3();
+    this.bombCooldown = 0;
+    this.stalled = false;
+    this._wasFiring = false;
+    this.collisionRadius = 3.2;
+    this.hitRadius = def.plane.hitRadius || 4.6;
+    this.agl = 999;
+    this.groundWarning = false;
+    this.groundDanger = false;
+    this.landed = false;
+    this.landNotice = 0;
+    this.pullUpTimer = 0;
+    this.guideDir = null;
+    this.guideError = 0;
+    this.bankHold = 0;
+    this.missileLoadout = def.missileLoadout ? { ...def.missileLoadout } : null;
+    this.missileUnlocked = false;
+    this.aoaLimiter = true;
+    this.stations = [];
+    // Per-station loadout picked in the hangar (each hardpoint carries
+    // `count` rounds of its selected type; J-20 internal bays use count 4).
+    if (def.hardpoints) this._initStations();
+    this._attachStores();
+    this._updateLoadoutEffect();
+    this.selectedMissile = this.missileLoadout ? MISSILE_ORDER.find(k => this.missileLoadout[k] > 0) : null;
+    this.lockTarget = null;
+    this.missileCooldown = 0;
+    this.missileVisualIndex = 0;
+    this.flareCount = def.plane.flares ?? 24;
+    this.flareTimer = 0;
+    this.flareSide = 0;
+    // Volumetric transonic condensation cone (lazily builds its mesh the
+    // first time the aircraft actually reaches the transonic regime).
+    this.vaporCone = new VaporCone(this);
+    this.cs = { pitch: 0, roll: 0, yaw: 0 };
+    this.bayTimer = 0;
+    this.bayAngle = 0;
+    this.sideBayTimerL = 0;
+    this.sideBayTimerR = 0;
+    this.sideBayAngleL = 0;
+    this.sideBayAngleR = 0;
+    this.dogfight = false;
+    this.dogfightT = 0;
+    this.sideBayHold = false;
+    this.sideExtend = 0;
+    this.sideExtendTarget = 0;
+    // Post-stall manoeuvre state (falling leaf / pendulum).
+    this.postStall = false;
+    this.alpha = 0;
+    this.attackAngle = 0;
+    this.psTime = 0;
+    this.psPhase = 0;
+    this.psPitch = 0;
+    this.psRoll = 0;
+    this.psYaw = 0;
+    this.psMode = "pendulum";
+    this.psRollInput = 0;
+    this.psVel = new THREE.Vector3();
+    this._psF = new THREE.Vector3();
+    this._psR0 = new THREE.Vector3();
+    this._psU0 = new THREE.Vector3();
+    this._psRight = new THREE.Vector3();
+    this._psUp = new THREE.Vector3();
+    this._psM4 = new THREE.Matrix4();
+    // Severable airframe (built lazily on first damage).
+    this.airframeParts = null;
+    this._airframePartsReady = false;
+    this._severed = { wingLeft: false, wingRight: false, tail: false };
+  }
+
+  /** Drop one IR decoy flare behind the aircraft. */
+  releaseFlare() {
+    if (!this.alive || this.flareCount <= 0 || this.flareTimer > 0) return false;
+    this.flareTimer = 0.28;
+    this.flareCount--;
+    const forward = this.forward(new THREE.Vector3());
+    const right = this.right(new THREE.Vector3());
+    const side = this.flareSide++ % 2 === 0 ? -1 : 1;
+    const pos = this.position.clone()
+      .addScaledVector(forward, -3.4)
+      .addScaledVector(right, side * 0.8);
+    pos.y -= 0.5;
+    const vel = this.velocity.clone().multiplyScalar(0.32)
+      .addScaledVector(right, side * 9 + randomRange(-3, 3))
+      .add(new THREE.Vector3(0, -7 - Math.random() * 4, 0));
+    this.game.spawnFlare(this, pos, vel);
+    return true;
+  }
+
+  get hasMissiles() {
+    return !!this.missileLoadout;
+  }
+
+  get missileCount() {
+    if (!this.missileLoadout || !this.selectedMissile) return 0;
+    return this.missileLoadout[this.selectedMissile] || 0;
+  }
+
+  selectMissile(index) {
+    if (!this.missileLoadout) return;
+    const id = MISSILE_ORDER[index];
+    if (!id) return;
+    if ((this.missileLoadout[id] || 0) <= 0) {
+      this.game.hud.message(`${MISSILES[id].name} 已耗尽`, "切换其他挂载", "warn", 1200);
+      return;
+    }
+    this.selectedMissile = id;
+    this.lockTarget = null;
+    this.game.hud.message(`已选择 ${MISSILES[id].name}`, MISSILES[id].desc, "info", 1400);
+  }
+
+  /** Ctrl+Alt: arm / safe the missiles. */
+  toggleMissileUnlock() {
+    this.missileUnlocked = !this.missileUnlocked;
+    if (this.isPlayer) {
+      if (this.missileUnlocked) this.game.hud.message("导弹已解锁", "Ctrl+X 发射", "info", 1400);
+      else this.game.hud.message("导弹已上锁", "Ctrl+Alt 解锁后才能发射", "warn", 1400);
+      this.game.audio?.ui?.();
+    }
+    return this.missileUnlocked;
+  }
+
+  /** Ctrl+U: toggle the angle-of-attack limiter (high-alpha manoeuvres). */
+  toggleAoALimiter() {
+    this.aoaLimiter = !this.aoaLimiter;
+    if (this.isPlayer) {
+      if (this.aoaLimiter) this.game.hud.message("攻角限制器 已开启", "恢复常规机动限制", "info", 1400);
+      else this.game.hud.message("攻角限制器 已解除", "可做更大攻角机动 · 注意掉速与过载", "warn", 1800);
+      this.game.audio?.ui?.();
+    }
+    return this.aoaLimiter;
+  }
+
+  updateLockTarget() {
+    if (!this.hasMissiles || !this.selectedMissile) {
+      this.lockTarget = null;
+      return;
+    }
+    const missile = MISSILES[this.selectedMissile];
+    const forward = this.forward(new THREE.Vector3());
+    let best = null;
+    let bestScore = Infinity;
+    for (const v of this.game.vehicles) {
+      if (!v.alive || v === this || v.team === this.team || v.def.type !== "plane") continue;
+      const to = v.getCenter(new THREE.Vector3()).sub(this.position);
+      const dist = to.length();
+      if (dist > missile.range) continue;
+      to.normalize();
+      if (to.dot(forward) < 0.55) continue;
+      if (dist < bestScore) { bestScore = dist; best = v; }
+    }
+    this.lockTarget = best;
+  }
+
+  fireMissile() {
+    if (!this.hasMissiles) return false;
+    if (!this.missileUnlocked) {
+      this.game.hud.message("导弹已上锁", "按 Ctrl+Alt 解锁导弹", "warn", 1400);
+      return false;
+    }
+    if (!this.lockTarget || !this.lockTarget.alive) {
+      this.game.hud.message("没有锁定目标", "将敌机置于准星前方再按 Ctrl+X", "warn", 1400);
+      return false;
+    }
+    if (this.missileCooldown > 0) return false;
+    if (this.missileCount <= 0) return false;
+    const id = this.selectedMissile;
+    const missileDef = MISSILES[id];
+    // Prefer an external pylon for this type: it visibly drops from its rail
+    // first, then the internal bay rounds follow.
+    let station = this.stations.find(s => s.type === id && s.count > 0 && s.kind === "external");
+    if (!station) station = this.stations.find(s => s.type === id && s.count > 0);
+    if (!station) return false;
+    this.missileLoadout[id]--;
+    station.count--;
+    this.missileCooldown = 1.4;
+    // The round leaves from its own hardpoint, not from the aircraft centre.
+    // A twin rack keeps one visual per round: take the first still mounted.
+    const viewMissile = station.view?.missiles?.find(m => m.visible) || null;
+    const origin = new THREE.Vector3();
+    if (viewMissile) {
+      viewMissile.getWorldPosition(origin);
+    } else if (station.mount) {
+      origin.copy(station.mount);
+      this.object.localToWorld(origin);
+    } else {
+      origin.copy(this.position).addScaledVector(this.forward(new THREE.Vector3()), 2);
+    }
+    const sideLabel = station.kind === "internal" ? (this.def.hardpoints[station.index]?.label || "") : "";
+    if (sideLabel.includes("侧")) {
+      const sx = station.mount && station.mount.x < 0 ? -1 : 1;
+      origin.set(sx * (1.30 + 1.0 * (this.sideExtend || 0)), -0.98, 1.05);
+      this.object.localToWorld(origin);
+      const smg = this.model.getObjectByName("j20-sidebay-missiles");
+      if (smg) for (const m of smg.children) {
+        const bx = m.userData.sideBayX ?? m.position.x;
+        if (!m.userData.sideBayFired && Math.sign(bx) === sx) { m.visible = false; m.userData.sideBayFired = true; break; }
+      }
+    }
+    const external = station.kind === "external";
+    if (station.kind === "internal") {
+      this.bayTimer = 1.4;
+      // Side bays (PL-10 stations) open their own small flank doors.
+      const label = this.def.hardpoints[station.index]?.label || "";
+      if (label.includes("侧")) {
+        if (station.mount && station.mount.x < 0) this.sideBayTimerL = 1.4;
+        else this.sideBayTimerR = 1.4;
+      }
+    }
+    this.game.spawnMissile(this, this.lockTarget, missileDef, origin, {
+      release: true,
+      external,
+      station: station.index,
+      ejectSpeed: external ? 1.6 : 2.6
+    });
+    // The mounted model leaves with the missile.
+    if (viewMissile) {
+      viewMissile.visible = false;
+    } else if (!station.view && this.refs?.missiles?.length) {
+      // Procedural fallback models: hide the next static missile mesh.
+      const legacy = this.refs.missiles[this.missileVisualIndex];
+      if (legacy) legacy.visible = false;
+      this.missileVisualIndex++;
+    }
+    this.game.audio.shot(40, 0.8);
+    const where = external ? `${this.def.hardpoints[station.index]?.label || "外挂"} · 脱离发射架` : "内舱发射";
+    this.game.hud.message(`发射 ${missileDef.name}`, `${where} · 锁定：${this.lockTarget.name}`, "kill", 1600);
+    if (this.missileLoadout[id] <= 0) {
+      const next = MISSILE_ORDER.find(k => this.missileLoadout[k] > 0);
+      if (next) this.selectedMissile = next;
+    }
+    return true;
+  }
+
+  /** Rebuild per-hardpoint round counts from the chosen loadout. */
+  _initStations() {
+    const def = this.def;
+    const chosen = def.__selectedLoadout || def.hardpoints.map(h => h.default);
+    const counts = {};
+    let bombs = 0;
+    let nukes = 0;
+    this.stations = def.hardpoints.map((hp, i) => {
+      const type = chosen[i] || hp.default;
+      const count = type === "empty" ? 0 : (hp.count || 1);
+      if (type === "empty") { /* deliberately empty hardpoint */ }
+      else if (type === "bomb") bombs += count;
+      else if (type === "nuke") nukes += count;
+      else counts[type] = (counts[type] || 0) + count;
+      return {
+        index: i, type, count, max: count,
+        kind: hp.kind || "external",
+        mount: hp.mount ? new THREE.Vector3(hp.mount[0], hp.mount[1], hp.mount[2]) : null,
+        view: null
+      };
+    });
+    this.missileLoadout = counts;
+    if (bombs > 0) this.bombs = bombs;
+    this.nukes = nukes;
+  }
+
+  /** Attach the real missile meshes + pylons to the detailed GLB model. */
+  _attachStores() {
+    if (!canAttachStores(this)) return;
+    for (const station of this.stations) {
+      if (station.kind !== "external" || !station.mount) continue;
+      if (station.type === "bomb" || station.type === "nuke" || !MISSILES[station.type]) continue;
+      const store = buildHardpointStore(station.type, station.max || 1);
+      store.group.position.copy(station.mount);
+      this.model.add(store.group);
+      station.view = store;
+    }
+  }
+
+  /** Ground rearm: restore every hardpoint and put the external missiles back on the rails. */
+  restoreLoadout() {
+    if (!this.def.hardpoints) return;
+    for (const station of this.stations) {
+      if (station.view?.group) this.model.remove(station.view.group);
+    }
+    this._initStations();
+    this._attachStores();
+    if (this.refs?.missiles?.length) {
+      for (const m of this.refs.missiles) m.visible = true;
+    }
+    this.missileVisualIndex = 0;
+    this.selectedMissile = MISSILE_ORDER.find(k => (this.missileLoadout[k] || 0) > 0) || null;
+    this.lockTarget = null;
+    this._updateLoadoutEffect();
+  }
+
+  /** Recompute the aerodynamic signature (external stores hurt speed / stealth). */
+  _updateLoadoutEffect() {
+    this.loadoutEffect = computeLoadoutEffect(this.def, this.stations.map(s => s.type));
+    this.stealth = this.loadoutEffect.stealth;
+  }
+
+  forward(target = new THREE.Vector3()) {
+    return target.set(0, 0, 1).applyQuaternion(this.object.quaternion).normalize();
+  }
+
+  right(target = new THREE.Vector3()) {
+    return target.set(1, 0, 0).applyQuaternion(this.object.quaternion).normalize();
+  }
+
+  up(target = new THREE.Vector3()) {
+    return target.set(0, 1, 0).applyQuaternion(this.object.quaternion).normalize();
+  }
+
+  get bankAngle() {
+    this.right(_right);
+    this.up(_up);
+    // Positive = right bank (right wing down).
+    return Math.atan2(_right.y, _up.y);
+  }
+
+  get pitchAngle() {
+    this.forward(_forward);
+    return Math.asin(clamp(_forward.y, -1, 1));
+  }
+
+  get throttlePercent() {
+    return Math.round(this.throttle * 100);
+  }
+
+  get afterburner() {
+    return this.throttle > 1.001;
+  }
+
+  /** Rudder input: swing the whole airframe around the world Y axis. */
+  yawBody(angle) {
+    if (!angle) return;
+    _q.setFromAxisAngle(_worldUp, angle);
+    this.object.quaternion.premultiply(_q).normalize();
+  }
+
+  setAimPoint(point) {
+    this.aimPoint = point;
+  }
+
+  /**
+   * Mouse-aim guide. The guide direction is a fixed world-space direction; the
+   * aircraft banks and pitches until its nose actually points along it.
+   */
+  setGuideDirection(dir) {
+    if (!dir) {
+      this.guideDir = null;
+      return;
+    }
+    if (!this.guideDir) this.guideDir = new THREE.Vector3();
+    this.guideDir.copy(dir).normalize();
+  }
+
+  update(dt, controls = {}) {
+    this.updateCommon(dt);
+    if (!this.alive) {
+      this._updateCrash(dt);
+      return;
+    }
+    if (this.postStall) {
+      this._updatePostStall(dt, controls);
+      return;
+    }
+
+    const p = this.def.plane;
+    const dmg = this.damage;
+    const engineFactor = clamp(dmg.modules.engine / 100, 0.15, 1);
+
+    // Military thrust runs 0.05–1.00; holding boost (Shift) pushes into the
+    // afterburner range up to 1.30, and it falls back to 1.00 when released.
+    const boost = !!controls.boost;
+    let throttle = this.throttle;
+    if (boost) throttle += dt * 1.6;
+    else if ((controls.throttleDelta || 0) !== 0) throttle += controls.throttleDelta * dt * 2.2;
+    else if (throttle > 1) throttle = Math.max(1, throttle - dt * 1.3);
+    this.throttle = clamp(throttle, 0.05, boost ? 1.3 : 1);
+    if (!boost && this.throttle > 1) this.throttle = 1;
+
+    this.ctrlPitch = damp(this.ctrlPitch, clamp(controls.pitch || 0, -1, 1), 7, dt);
+    this.ctrlRoll = damp(this.ctrlRoll, clamp(controls.roll || 0, -1, 1), 8, dt);
+    this.ctrlYaw = damp(this.ctrlYaw, clamp(controls.yaw || 0, -1, 1), 6, dt);
+
+    const bank = this.bankAngle;
+    const upY = this.up(_up).y;
+    const wingPenalty = 1 - (Math.max(0, 100 - dmg.modules.wingLeft) + Math.max(0, 100 - dmg.modules.wingRight)) / 260;
+    const controlFactor = clamp(wingPenalty, 0.3, 1);
+    const pitchRate = p.pitchRate * controlFactor * (this.stalled && this.aoaLimiter ? 0.35 : 1);
+    const rollRate = p.rollRate * controlFactor;
+    const yawRate = p.yawRate * controlFactor;
+
+    // Guide mode: point the nose at a world-space guide direction. The mouse
+    // moves that direction; the aircraft visibly banks and catches up to it.
+    const guided = !!this.guideDir;
+    let targetPitch = 0;
+    let targetRoll = 0;
+    let targetYaw = 0;
+    let guideAim = null;
+    let guideYawErr = 0;
+    let guidePitchErr = 0;
+
+    if (guided) {
+      this.forward(_forward);
+      const desiredYaw = Math.atan2(this.guideDir.x, this.guideDir.z);
+      const currentYaw = Math.atan2(_forward.x, _forward.z);
+      guideYawErr = wrapAngle(desiredYaw - currentYaw);
+      const desiredPitch = Math.asin(clamp(this.guideDir.y, -1, 1));
+      guidePitchErr = desiredPitch - this.pitchAngle;
+      this.guideError = Math.hypot(guideYawErr, guidePitchErr);
+      guideAim = _guideAim.copy(this.guideDir);
+
+    } else {
+      targetPitch = -this.ctrlPitch * pitchRate;
+      targetRoll = this.ctrlRoll * rollRate;
+      targetYaw = this.ctrlYaw * yawRate;
+
+      // Gentle wing levelling when the player isn't actively rolling.
+      if (Math.abs(this.ctrlRoll) < 0.12 && upY > 0.25) {
+        targetRoll += -bank * 0.65;
+      }
+
+      // Flight assist: when the stick is released, bring the nose back to the
+      // horizon instead of letting a dive keep going.
+      if (Math.abs(this.ctrlPitch) < 0.08 && upY > 0.2) {
+        targetPitch += clamp(this.pitchAngle * 0.62, -0.5, 0.5);
+      }
+    }
+
+    if (!guided && upY > -0.2) {
+      // Bank-induced turn for the legacy stick / AI path.
+      targetYaw -= Math.sin(bank) * 0.82;
+    }
+    this.forward(_forward);
+
+    // Terrain proximity is an advisory only.  The aircraft no longer pulls
+    // itself up, so the player can actually land (or intentionally fly low).
+    const ground = this.game.world.heightAt(this.position.x, this.position.z);
+    this.agl = this.position.y - ground;
+    const sinkRate = Math.max(0, -_forward.y * this.speed);
+    this.groundWarning = false;
+    if (upY > 0.2 && this.agl < 180 && (sinkRate > 20 || this.agl < 70)) {
+      this.groundWarning = this.agl < 85 || sinkRate > 55;
+      this.groundDanger = this.agl < 28 || (this.agl < 70 && sinkRate > 45);
+    } else {
+      this.groundDanger = false;
+    }
+    if (!guided) {
+      targetPitch = this.aoaLimiter
+        ? clamp(targetPitch, -2.4, 1.8)
+        : clamp(targetPitch, -3.2, 2.8);
+    }
+
+    this.pullUpTimer -= dt;
+    if (this.isPlayer && this.groundWarning && this.pullUpTimer <= 0) {
+      this.game.hud.message("拉起！", "地形接近", "warn", 1100);
+      this.pullUpTimer = 2.4;
+    }
+
+    // Asymmetric wing damage causes a persistent roll.
+    const wingDiff = (dmg.modules.wingLeft - dmg.modules.wingRight) / 100;
+    targetRoll += wingDiff * 0.22;
+
+    if (guided) {
+      this.forward(_forward);
+      const angle = Math.acos(clamp(_forward.dot(guideAim), -1, 1));
+      // AoA limiter off: allow much sharper nose authority, at the cost of
+      // bleeding energy while pulling hard.
+      const turnRate = clamp(
+        (p.pitchRate * 0.9 + p.yawRate * 0.55) * controlFactor
+          * (this.stalled && this.aoaLimiter ? 0.55 : 1)
+          * (this.aoaLimiter ? 1 : 1.75),
+        0.45, this.aoaLimiter ? 1.65 : 3.1
+      );
+      if (angle > 0.0001) {
+        _guideAxis.crossVectors(_forward, guideAim);
+        if (_guideAxis.lengthSq() < 1e-8) _guideAxis.set(0, 1, 0);
+        else _guideAxis.normalize();
+        const step = Math.min(angle, turnRate * dt);
+        _q.setFromAxisAngle(_guideAxis, step);
+        this.object.quaternion.premultiply(_q).normalize();
+        if (!this.aoaLimiter) {
+          this.speed = Math.max(p.minSpeed * 0.45, this.speed - clamp(angle * 16, 0, 22) * dt);
+        }
+      }
+
+      // Angle-of-attack budget.  With the limiter ON flow stays attached.
+      // With the limiter OFF the aircraft may pull harder than the limiter
+      // allowed (baseTurn); the EXCESS turn rate feeds angle of attack.  If
+      // the pilot keeps pulling beyond critical AoA, the wing departs into a
+      // post-stall manoeuvre.  Flying gently with the limiter off (no excess)
+      // does NOT stall and never enters post-stall by itself.
+      if (this.aoaLimiter) {
+        this.alpha = 0;
+        this.stalled = false;
+      } else {
+        if (!guided) {
+          this.alpha = Math.max(0, this.alpha - 0.5 * dt);
+        } else {
+          const baseTurn = clamp((p.pitchRate * 0.9 + p.yawRate * 0.55) * controlFactor, 0.45, 1.65);
+          const appliedRate = Math.min(angle, turnRate * dt) / Math.max(dt, 1e-4);
+          const excess = Math.max(0, appliedRate - baseTurn);
+          // Su-35's TVC tolerates a slightly higher AoA before departing.
+          const crit = this.def.id === "su35" ? 0.60 : 0.42;
+          this.alpha = clamp(this.alpha + (excess * 1.12 - 0.26) * dt, 0, 1.5);
+          if (this.alpha > crit) {
+            this._enterPostStall();
+            return;
+          }
+        }
+      }
+
+      // Bank is visual coordination only; it never changes where the nose is
+      // pointing, so the guide cannot be lost by a roll overshoot.  A/D drives
+      // a persistent bank hold: releasing the key keeps the current bank
+      // instead of levelling the wings.
+      const rollInput = clamp(controls.roll || 0, -1, 1);
+      if (rollInput) {
+        this.bankHold = wrapAngle(this.bankHold + rollInput * 2.3 * dt);
+      }
+      const coordinated = clamp(-guideYawErr * 0.9, -0.55, 0.55);
+      const targetBank = wrapAngle(this.bankHold + coordinated);
+      const bankErr = wrapAngle(targetBank - bank);
+      const rollCmd = clamp(bankErr * 3.0 + wingDiff * 0.2, -3.0, 3.0);
+      this.angular.z = damp(this.angular.z, rollCmd, 7.0, dt);
+      _q.setFromAxisAngle(_unitZ, this.angular.z * dt);
+      this.object.quaternion.multiply(_q).normalize();
+
+      this.angular.x = damp(this.angular.x, -guidePitchErr * 2.0, 8, dt);
+      this.angular.y = damp(this.angular.y, guideYawErr * 0.8, 6, dt);
+    } else {
+      const pitchDamping = Math.abs(this.ctrlPitch) < 0.08 ? 7.5 : 5.5;
+      this.angular.x = damp(this.angular.x, targetPitch, pitchDamping, dt);
+      this.angular.y = damp(this.angular.y, targetYaw, 4.0, dt);
+      this.angular.z = damp(this.angular.z, targetRoll, 6.0, dt);
+
+      _euler.set(this.angular.x * dt, this.angular.y * dt, this.angular.z * dt, "XYZ");
+      this.object.quaternion.multiply(_q.setFromEuler(_euler)).normalize();
+    }
+
+    // Speed / energy model.  On the ground the wheels take over: throttle can
+    // hold a slow taxi but friction bleeds the speed away.
+    this.forward(_forward);
+    const climb = _forward.y;
+    if (this.landed) {
+      const brake = this.throttle > 0.6 ? 5 : 18;
+      this.speed = Math.max(0, this.speed - brake * dt);
+      this.stalled = false;
+    } else {
+      // External stores add drag: top speed and throttle response are scaled.
+      const speedMul = this.loadoutEffect?.maxSpeedMul ?? 1;
+      const accelMul = this.loadoutEffect?.accelMul ?? 1;
+      const targetSpeed = ((this.throttle <= 1
+        ? p.minSpeed + this.throttle * (p.maxSpeed - p.minSpeed)
+        : p.maxSpeed * (1 + (this.throttle - 1) * 0.35)) * engineFactor) * speedMul;
+      // First-order response: the airspeed follows the throttle in well under
+      // a second, so W/S feel connected instead of the jet coasting for ages.
+      // With the AoA limiter off the engine is held back in high-alpha
+      // manoeuvring: throttle response is halved, so a hard pull at low
+      // throttle can bleed the speed down into a post-stall regime.
+      const response = 1 - Math.exp(-dt * 2.4 * accelMul * (this.aoaLimiter ? 1 : 0.45));
+      this.speed += (targetSpeed - this.speed) * response - climb * 9 * dt;
+      this.speed = clamp(this.speed, p.minSpeed * 0.5, p.maxSpeed * speedMul * 1.2);
+        this.stalled = this.aoaLimiter && this.speed < p.minSpeed * 0.82;
+    }
+    if (this.stalled) {
+      // Nose drops when the wing stops flying.
+      this.angular.x += dt * 0.75;
+    }
+
+    if (this.landed) {
+      // Roll along the ground: keep the horizontal component only.
+      const flat = new THREE.Vector3(_forward.x, 0, _forward.z);
+      if (flat.lengthSq() > 1e-4) {
+        flat.normalize();
+        this.position.addScaledVector(flat, this.speed * dt);
+        this.velocity.copy(flat).multiplyScalar(this.speed);
+      } else {
+        this.velocity.set(0, 0, 0);
+      }
+    } else {
+      this.position.addScaledVector(_forward, this.speed * dt);
+      this.velocity.copy(_forward).multiplyScalar(this.speed);
+    }
+
+    // Keep the aircraft inside the playable area with a soft automatic turn.
+    const boundary = this.game.mapBoundary ?? 245;
+    const radius = Math.hypot(this.position.x, this.position.z);
+    this.outOfBounds = radius > boundary;
+    if (this.outOfBounds) {
+      this.forward(_forward);
+      const currentYaw = Math.atan2(_forward.x, _forward.z);
+      const desiredYaw = Math.atan2(-this.position.x, -this.position.z);
+      const diff = wrapAngle(desiredYaw - currentYaw);
+      const turn = clamp(diff, -1.8 * dt, 1.8 * dt);
+      const worldUp = new THREE.Vector3(0, 1, 0);
+      this.object.quaternion.premultiply(_q.setFromAxisAngle(worldUp, turn));
+      // Hold a safe altitude while the autopilot turns back to the battlefield.
+      this.forward(_forward);
+      const pitchCorrection = clamp(_forward.y, -0.7, 0.7) * 0.55 * dt;
+      this.object.quaternion.multiply(_q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitchCorrection));
+      this.speed = Math.max(this.def.plane.minSpeed * 1.1, this.speed - 4 * dt);
+      if (radius > boundary + 25) {
+        this.position.x *= (boundary + 25) / radius;
+        this.position.z *= (boundary + 25) / radius;
+      }
+      if (this.isPlayer) this.game.hud.setOutOfBounds?.(true);
+    } else if (this.isPlayer) {
+      this.game.hud.setOutOfBounds?.(false);
+    }
+
+    // Ground impact. Use the actual model length so big jets do not clip a
+    // wing into the terrain before the centre point registers a hit.
+    const clearance = clamp((this.def.plane.length || 10) * 0.14, 1.2, 3.2);
+    const groundNow = this.game.world.heightAt(this.position.x, this.position.z);
+    const sink = Math.max(0, -_forward.y * this.speed);
+
+    if (this.landed) {
+      this.position.y = groundNow + clearance;
+      // Level the airframe out along the ground.
+      const flat = new THREE.Vector3(_forward.x, 0, _forward.z);
+      if (flat.lengthSq() > 1e-4) flat.normalize();
+      const level = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(0, Math.atan2(flat.x, flat.z), 0, "YXZ")
+      );
+      this.object.quaternion.slerp(level, clamp(dt * 2.4, 0, 1));
+      // Rotate the nose up with enough speed to lift off again (with a
+      // short grace period so a bumpy touchdown does not instantly un-land).
+      if (this.time - (this.landedAt || 0) > 0.8 && this.pitchAngle > 0.12 && this.speed > 62) {
+        this.landed = false;
+        if (this.isPlayer) this.game.hud.message("起飞", "已离开跑道", "info", 1200);
+      }
+    } else if (this.position.y < groundNow + clearance) {
+      const level = Math.abs(this.pitchAngle) < 0.22 && Math.abs(this.bankAngle) < 0.4;
+      const soft = sink < 7;
+      if (level && soft && this.speed < 125) {
+        // Touchdown: settle onto the ground instead of exploding.
+        this.landed = true;
+        this.landedAt = this.time;
+        this.position.y = groundNow + clearance;
+        this.speed *= 0.92;
+        this.angular.set(0, 0, 0);
+        if (this.isPlayer && this.landNotice <= 0) {
+          this.landNotice = 3;
+          this.game.hud.message("已着陆", "滑行到指挥点补给，操作不当会坠毁", "info", 2600);
+          this.game.audio.hit(false);
+        }
+      } else {
+        this.position.y = groundNow + clearance;
+        this.destroy(this.damage.lastAttacker);
+        return;
+      }
+    }
+    this.landNotice = Math.max(0, this.landNotice - dt);
+    if (this.position.y > 650) this.position.y = 650;
+
+    // Propeller.
+    if (this.refs?.propGroup) {
+      this.refs.propGroup.rotation.z += (12 + this.speed * 0.25) * dt * 3;
+      if (this.refs.blur) this.refs.blur.material.opacity = 0.04 + this.throttle * 0.05;
+    }
+
+    // G-load approximation for the HUD / audio.
+    const gTarget = 1 + Math.abs(this.angular.x) * this.speed / 9.81 * 2.4;
+    this.gLoad = damp(this.gLoad, clamp(gTarget, -3, this.aoaLimiter ? 11 : 15), 5, dt);
+    this.vaporCone?.update(dt);
+    this._updateControlSurfaces(dt, controls);
+
+    // Weapons.
+    this.gunTimer -= dt;
+    this.bombCooldown -= dt;
+    this.missileCooldown = Math.max(0, this.missileCooldown - dt);
+    this.flareTimer = Math.max(0, this.flareTimer - dt);
+    if (this.hasMissiles) this.updateLockTarget();
+    if (controls.fire) {
+      if (this.gunTimer <= 0 && this.ammo > 0) this._fireGuns();
+      this._wasFiring = true;
+    } else {
+      this._wasFiring = false;
+    }
+    if (controls.bomb && this.bombCooldown <= 0) {
+      if (this.nukes > 0) this.dropNuke();
+      else if (this.bombs > 0) this.dropBomb();
+    }
+    if (controls.fireMissile) this.fireMissile();
+
+    if (this.refs?.afterburners) {
+      // heat = military range, boost = the extra Shift band above 100%.
+      const heat = clamp((this.throttle - 0.1) / 0.9, 0, 1);
+      const boost = clamp((this.throttle - 1) / 0.3, 0, 1);
+      const plumeLength = 1.0 + heat * 2.2 + boost * 5.4;
+      for (const ab of this.refs.afterburners) {
+        if (ab.isMesh) {
+          // Procedural jets still use the old cone meshes.
+          ab.material.opacity = 0.03 + heat * 0.3 + boost * 0.45;
+          ab.scale.set(0.7 + heat * 0.3 + boost * 0.2, 0.5 + heat * 0.5 + boost * 1.8, 0.7 + heat * 0.3 + boost * 0.2);
+          continue;
+        }
+        const u = ab.uniforms;
+        ab.group.scale.z = plumeLength;
+        u.uIntensity.value = 0.14 + heat * 0.2 + boost * 0.4;
+        u.uBoost.value = boost;
+        u.uTime.value = this.time;
+        if (ab.core) {
+          ab.core.material.opacity = heat * 0.12 + boost * 0.45;
+        }
+        if (ab.glow) ab.glow.material.opacity = 0.1 + heat * 0.2 + boost * 0.5;
+        if (ab.rings) {
+          ab.rings.visible = boost > 0.05;
+          if (ab.rings.visible) {
+            ab.rings.children.forEach((ring, i) => {
+              ring.material.opacity = boost * Math.max(0, 0.42 - i * 0.09);
+            });
+          }
+        }
+      }
+    }
+
+    // Damage smoke from a damaged engine.
+    if (dmg.modules.engine < 65 && Math.random() < dt * 8) {
+      const nose = this.forward(new THREE.Vector3()).multiplyScalar(3.2).add(this.position);
+      this.game.effects.damageSmoke(nose, 0.55);
+    }
+  }
+
+  /* --------------------- animated control surfaces / bay ------------------ */
+
+  /** G: 格斗模式 — open side bays, extend the PL-10s, then close the doors around them. */
+  toggleDogfightMode() {
+    const on = !this.dogfight;
+    this.dogfight = on;
+    this.dogfightT = 0;
+    this.sideBayHold = true;
+    this.sideExtendTarget = on ? 1 : 0;
+    if (this.isPlayer) {
+      this.game.hud.message(on ? "格斗模式 · 侧弹舱" : "退出格斗模式",
+        on ? "侧舱门打开 → 伸出 PL-10 → 舱门收起；再按 G 收回" : "PL-10 收回侧弹舱", "info", 1900);
+    }
+    this.game.audio?.ui?.();
+    return on;
+  }
+
+  _updateControlSurfaces(dt, controls = {}) {
+    const cs = this.refs?.controls;
+    const doors = this.refs?.bayDoors;
+    if (cs && Object.keys(cs).length) {
+      const pitchDemand = clamp(-(this.angular.x || 0) * 0.7, -1, 1);
+      const rollDemand = clamp((controls.roll || 0) * 0.8 + (this.angular.z || 0) * 0.25, -1, 1);
+      const yawDemand = clamp((this.angular.y || 0) * 1.4 + (controls.yaw || 0), -1, 1);
+      const k = 1 - Math.exp(-dt * 12);
+      this.cs.pitch += (pitchDemand - this.cs.pitch) * k;
+      this.cs.roll += (rollDemand - this.cs.roll) * k;
+      this.cs.yaw += (yawDemand - this.cs.yaw) * k;
+      if (cs.canardL) cs.canardL.rotation.x = this.cs.pitch * 0.34;
+      if (cs.canardR) cs.canardR.rotation.x = this.cs.pitch * 0.34;
+      if (cs.flaperonL) cs.flaperonL.rotation.x = clamp(this.cs.roll * 0.30 + this.cs.pitch * 0.20, -0.5, 0.5);
+      if (cs.flaperonR) cs.flaperonR.rotation.x = clamp(-this.cs.roll * 0.30 + this.cs.pitch * 0.20, -0.5, 0.5);
+      if (cs.finL) cs.finL.rotation.y = this.cs.yaw * 0.35;
+      if (cs.finR) cs.finR.rotation.y = this.cs.yaw * 0.35;
+    }
+    if (doors) {
+      // Double-folding main bay: the outer leaf swings down from the belly
+      // hinge and the inner leaf folds back around the split line (both sides).
+      this.bayTimer = Math.max(0, (this.bayTimer || 0) - dt);
+      const target = this.bayTimer > 0 ? 1.82 : 0;
+      this.bayAngle += (target - this.bayAngle) * (1 - Math.exp(-dt * 9));
+      const a = this.bayAngle;
+      const b = a * 1.35;
+      if (doors.leftOuter) doors.leftOuter.rotation.z = -a;
+      if (doors.rightOuter) doors.rightOuter.rotation.z = a;
+      // inner leaf folds the OPPOSITE way back against the outer leaf (bi-fold).
+      if (doors.leftInner) doors.leftInner.rotation.z = b;
+      if (doors.rightInner) doors.rightInner.rotation.z = -b;
+    }
+    const sideDoors = this.refs?.sideBayDoors;
+    if (sideDoors) {
+      // Dogfight sequence: hold the flank doors open while the PL-10s slide
+      // out, then close the doors around the extended rails.
+      if (this.sideBayHold) {
+        this.dogfightT = (this.dogfightT || 0) + dt;
+        this.sideBayTimerL = Math.max(this.sideBayTimerL || 0, 0.2);
+        this.sideBayTimerR = Math.max(this.sideBayTimerR || 0, 0.2);
+        if (this.dogfightT > (this.sideExtendTarget > 0 ? 0.95 : 0.75)) this.sideBayHold = false;
+      }
+      this.sideBayTimerL = Math.max(0, (this.sideBayTimerL || 0) - dt);
+      this.sideBayTimerR = Math.max(0, (this.sideBayTimerR || 0) - dt);
+      const tl = this.sideBayTimerL > 0 ? 1.55 : 0;
+      const tr = this.sideBayTimerR > 0 ? 1.55 : 0;
+      this.sideBayAngleL += (tl - (this.sideBayAngleL || 0)) * (1 - Math.exp(-dt * 9));
+      this.sideBayAngleR += (tr - (this.sideBayAngleR || 0)) * (1 - Math.exp(-dt * 9));
+      if (sideDoors.left) sideDoors.left.rotation.z = -this.sideBayAngleL;
+      if (sideDoors.right) sideDoors.right.rotation.z = this.sideBayAngleR;
+
+      // PL-10 extension rail: slide the real missile models out through the
+      // open flank doors, then the doors close around them.
+      this.sideExtend += ((this.sideExtendTarget || 0) - this.sideExtend) * (1 - Math.exp(-dt * 7));
+      const smg = this.model.getObjectByName("j20-sidebay-missiles");
+      if (smg) for (const m of smg.children) {
+        const bx = m.userData.sideBayX ?? m.position.x;
+        m.position.x = bx + Math.sign(bx) * 1.0 * this.sideExtend;
+      }
+    }
+  }
+
+  /* ------------------------- post-stall manoeuvres ------------------------ */
+
+  _enterPostStall() {
+    const f = this.forward(new THREE.Vector3());
+    this.postStall = true;
+    this.psTime = 0;
+    this.psPhase = 0;
+    this.psMode = "pendulum";
+    this.psRollInput = 0;
+    this.psPitch = Math.asin(clamp(f.y, -1, 1));
+    this.psYaw = Math.atan2(f.x, f.z);
+    this.psRoll = this.bankAngle;
+    this.psVel.copy(f).multiplyScalar(this.speed);
+    this.stalled = true;
+    if (this.isPlayer) {
+      this.game.hud.message("失速 · 气流分离", "A/D 落叶飘 · 推杆对准气流并加速才能改出", "warn", 2400);
+    }
+  }
+
+  _exitPostStall(reason = "") {
+    if (!this.postStall) return;
+    this.postStall = false;
+    const f = this.forward(new THREE.Vector3());
+    const p = this.def.plane;
+    this.speed = Math.max(this.speed, p.minSpeed * 0.85);
+    this.velocity.copy(f).multiplyScalar(this.speed);
+    this.stalled = false;
+    this.alpha = 0;
+    this.attackAngle = 0;
+    this.bankHold = this.bankAngle;
+    this.angular.set(0, 0, 0);
+    if (this.isPlayer) this.game.hud.message("改出失速", reason || "恢复飞行", "info", 1600);
+  }
+
+  /**
+   * Post-stall (departed) flight.  The nose is no longer attached to the mouse
+   * guide: the airframe is ballistically falling and oscillating.
+   *   - no roll input  -> 钟摆 (pendulum): pitch swings up and down
+   *   - A/D held       -> 落叶飘 (falling leaf): nose high, wings rock sideways
+   * Exit with Ctrl+U (limiter back on) or push the guide below the horizon.
+   */
+  _updatePostStall(dt, controls = {}) {
+    const p = this.def.plane;
+    this.psTime += dt;
+
+    const boost = !!controls.boost;
+    let throttle = this.throttle;
+    if (boost) throttle += dt * 1.6;
+    else if ((controls.throttleDelta || 0) !== 0) throttle += controls.throttleDelta * dt * 2.2;
+    else if (throttle > 1) throttle = Math.max(1, throttle - dt * 1.3);
+    this.throttle = clamp(throttle, 0.05, boost ? 1.3 : 1);
+    if (!boost && this.throttle > 1) this.throttle = 1;
+
+    const rollInput = clamp(controls.roll || 0, -1, 1);
+    this.psRollInput = damp(this.psRollInput, rollInput, 6, dt);
+    this.psMode = Math.abs(this.psRollInput) > 0.15 ? "leaf" : "pendulum";
+    const omega = this.psMode === "leaf" ? 2.4 : 1.45;
+    this.psPhase += dt * omega;
+
+    // Control authority fades with dynamic pressure: at near-zero airspeed
+    // pushing the stick barely moves the nose, so "push forward" is NOT a
+    // guaranteed recovery.  The guide below the nose is the pilot's push.
+    const fPrev = this.forward(this._psF);
+    const push = this.guideDir ? clamp((this.guideDir.y - fPrev.y) * 2.2, -1, 1) : 0;
+    const authority = clamp(this.speed / (p.minSpeed * 0.8), 0.12, 1.0);
+
+    let targetPitch, targetRoll;
+    if (this.psMode === "leaf") {
+      const dir = this.psRollInput >= 0 ? 1 : -1;
+      targetPitch = 1.10;                                   // nose high (~63 deg)
+      targetRoll = dir * (0.74 * Math.sin(this.psPhase) + 0.16);
+    } else {
+      const mean = 0.72, amp = 0.70;                        // pitch 1..81 deg swing
+      targetPitch = mean + amp * Math.cos(this.psPhase);
+      targetRoll = 0.26 * Math.sin(this.psPhase * 0.8);
+    }
+    // Pushing forward (guide below the nose) commands nose-down attitude.
+    targetPitch += push * 1.25 * authority;
+    const lambda = 2.8;
+    this.psPitch += (targetPitch - this.psPitch) * (1 - Math.exp(-lambda * dt));
+    this.psRoll += (targetRoll - this.psRoll) * (1 - Math.exp(-lambda * dt));
+    if (this.psMode === "leaf") this.psYaw += Math.sin(this.psPhase * 0.5) * dt * 0.55;
+
+    // Orientation from yaw/pitch (nose up) + roll about the longitudinal axis.
+    const cp = Math.cos(this.psPitch), sp = Math.sin(this.psPitch);
+    const f = this._psF.set(Math.sin(this.psYaw) * cp, sp, Math.cos(this.psYaw) * cp);
+    const r0 = this._psR0.set(f.z, 0, -f.x);
+    if (r0.lengthSq() < 1e-5) r0.set(1, 0, 0); else r0.normalize();
+    const u0 = this._psU0.crossVectors(f, r0).normalize();
+    const cr = Math.cos(this.psRoll), sr = Math.sin(this.psRoll);
+    this._psRight.copy(r0).multiplyScalar(cr).addScaledVector(u0, sr);
+    this._psUp.copy(u0).multiplyScalar(cr).addScaledVector(r0, -sr);
+    this._psM4.makeBasis(this._psRight, this._psUp, f);
+    this.object.quaternion.setFromRotationMatrix(this._psM4);
+
+    // Ballistic motion: gravity + drag + a little engine thrust.
+    this.psVel.y -= 9.81 * dt;
+    this.psVel.multiplyScalar(Math.exp(-0.24 * dt));
+    if (this.throttle > 0.05) this.psVel.addScaledVector(f, this.throttle * 16.0 * dt);
+    this.position.addScaledVector(this.psVel, dt);
+    this.velocity.copy(this.psVel);
+    this.speed = this.psVel.length();
+    this.gLoad = damp(this.gLoad, 1.0, 2, dt);
+
+    this.gunTimer -= dt;
+    this.missileCooldown = Math.max(0, this.missileCooldown - dt);
+    this.flareTimer = Math.max(0, this.flareTimer - dt);
+
+    const ground = this.game.world.heightAt(this.position.x, this.position.z);
+    this.agl = this.position.y - ground;
+    this.groundWarning = this.agl < 120;
+    if (this.position.y <= ground + 2.0) {
+      this.position.y = ground + 2.0;
+      this.destroy(this.damage.lastAttacker);
+      return;
+    }
+    this._updateControlSurfaces(dt, controls);
+
+    // Flow re-attachment: the nose must actually line up with the velocity
+    // vector with enough airspeed while the pilot is pushing (unloading).
+    // Without that the aircraft stays departed (pendulum / falling leaf) all
+    // the way down.  Low dynamic pressure means pushing may not be enough.
+    const vLen = this.psVel.length();
+    if (vLen > 1) {
+      const vdir = this._psVelCopy || (this._psVelCopy = new THREE.Vector3());
+      vdir.copy(this.psVel).divideScalar(vLen);
+      this.attackAngle = Math.acos(clamp(f.dot(vdir), -1, 1));
+      if (push < -0.15 && this.psTime > 0.35 && this.attackAngle < 0.30 && vLen > p.minSpeed * 0.70) {
+        this._exitPostStall("气流重新附着");
+      }
+    }
+  }
+
+  /* ----------------------- severable airframe / debris --------------------- */
+
+  _ensureAirframeParts() {
+    if (this._airframePartsReady) return;
+    this._airframePartsReady = true;
+    try {
+      this.airframeParts = splitAircraftParts(this);
+    } catch (err) {
+      console.warn("[IRON THUNDER] aircraft part split failed:", err);
+      this.airframeParts = null;
+    }
+    if (this.airframeParts) {
+      // Slightly weaken control authority of a partially severed airframe.
+      // (Flight model already penalises missing wing modules.)
+    }
+  }
+
+  /** Detach one airframe part as physics debris (it explodes when it lands). */
+  _severPart(key) {
+    if (key !== "wingLeft" && key !== "wingRight" && key !== "tail") return false;
+    if (this._severed[key]) return false;
+    this._ensureAirframeParts();
+    const parts = this.airframeParts;
+    if (!parts || !parts[key]) return false;
+    const group = parts[key];
+    parts[key] = null;
+    this._severed[key] = true;
+
+    if (key === "wingLeft" || key === "wingRight") {
+      const sign = key === "wingLeft" ? -1 : 1;
+      for (const st of this.stations || []) {
+        if (st.view?.group && st.mount && Math.sign(st.mount.x) === sign) st.view.group.visible = false;
+      }
+      this.damage.modules[key === "wingLeft" ? "wingLeft" : "wingRight"] = 0;
+    } else {
+      this.damage.modules.rudder = 0;
+    }
+
+    const out = new THREE.Vector3(key === "wingLeft" ? -1 : key === "wingRight" ? 1 : 0, key === "tail" ? -0.15 : 0.12, key === "tail" ? -0.7 : -0.25);
+    out.applyQuaternion(this.object.quaternion).normalize();
+    const vel = this.velocity.clone().multiplyScalar(0.86)
+      .addScaledVector(out, key === "tail" ? 10 : 15)
+      .add(new THREE.Vector3(randomRange(-2, 2), randomRange(0, 3), randomRange(-2, 2)));
+    this.game.spawnAircraftDebris(group, vel, { owner: this, kind: key });
+    if (this.isPlayer) {
+      this.game.hud.message(key === "tail" ? "尾翼断裂" : "机翼断裂",
+        key === "tail" ? "残片坠落 · 落地二次爆炸" : "残片坠落 · 落地二次爆炸", "warn", 1800);
+    }
+    return true;
+  }
+
+  /** Called from a hit: sever the part(s) that were struck. */
+  _severFromHit(zone, local, damage) {
+    this._ensureAirframeParts();
+    if (!this.airframeParts) return;
+    if (zone === "wing") {
+      this._severPart(local && local.x < 0 ? "wingLeft" : "wingRight");
+    } else if (zone === "tail") {
+      this._severPart("tail");
+    } else if (zone === "engine") {
+      if (damage >= 25) this._severPart(local && local.x < 0 ? "wingLeft" : "wingRight");
+    } else if (zone === "fuselage" && damage >= 28) {
+      this._severPart("wingLeft");
+      this._severPart("wingRight");
+      this._severPart("tail");
+    }
+  }
+
+  _severAll() {
+    this._ensureAirframeParts();
+    this._severPart("wingLeft");
+    this._severPart("wingRight");
+    this._severPart("tail");
+  }
+
+  receiveBlast(distance, radius, damage, source) {
+    if (!this.alive || distance > radius) return;
+    const res = this.damage.applyBlast(distance, radius, damage, source);
+    this.lastAttacker = source;
+    if (res.damage > 0) {
+      this.game.effects.impact(this.getCenter(new THREE.Vector3()), new THREE.Vector3(0, 1, 0), "ground");
+      this._ensureAirframeParts();
+      if (this.airframeParts) {
+        if (res.destroyed) {
+          this._severAll();
+        } else if (res.damage >= 10) {
+          if (Math.random() < 0.75) this._severPart(Math.random() < 0.5 ? "wingLeft" : "wingRight");
+          if (Math.random() < 0.55) this._severPart("tail");
+        }
+      }
+    }
+    if (res.destroyed) this.destroy(source);
+  }
+
+  destroy(attacker = null) {
+    if (!this.alive) return;
+    this.postStall = false;
+    try { this._severAll(); } catch (err) { console.warn("[IRON THUNDER] sever on destroy failed:", err); }
+    if (this.vaporCone?.mesh) this.vaporCone.mesh.visible = false;
+    super.destroy(attacker);
+  }
+
+  _updateCrash(dt) {
+    this.crashTimer += dt;
+    this.crashVel.y -= 22 * dt;
+    this.position.addScaledVector(this.crashVel, dt);
+    this.object.rotation.x += this.crashSpin.x * dt;
+    this.object.rotation.y += this.crashSpin.y * dt;
+    this.object.rotation.z += this.crashSpin.z * dt;
+    const ground = this.game.world.heightAt(this.position.x, this.position.z);
+    if (this.position.y < ground + 0.8) {
+      this.position.y = ground + 0.8;
+      this.crashVel.set(0, 0, 0);
+      this.crashSpin.multiplyScalar(0.9);
+    }
+    if (Math.random() < dt * 10 && this.crashTimer < 12) {
+      const c = this.getCenter(new THREE.Vector3());
+      this.game.effects.damageSmoke(c, 1.1);
+    }
+  }
+
+  _fireGuns() {
+    const p = this.def.plane;
+    this.gunTimer = 1 / p.fireRate;
+    this.ammo = Math.max(0, this.ammo - 1);
+    this.gunSide = 1 - this.gunSide;
+    const side = this.gunSide === 0 ? -1 : 1;
+    const local = new THREE.Vector3(side * 1.9, -0.15, 0.55);
+    const origin = local.clone().applyQuaternion(this.object.quaternion).add(this.position);
+
+    let target;
+    if (this.aimPoint && this.position.distanceTo(this.aimPoint) < 950) {
+      target = this.aimPoint.clone();
+    } else {
+      target = this.position.clone().addScaledVector(this.forward(_forward), 420);
+    }
+    const dir = target.sub(origin).normalize();
+    const spread = 0.0035 + (this.stalled ? 0.008 : 0);
+    dir.x += randomRange(-spread, spread);
+    dir.y += randomRange(-spread, spread);
+    dir.z += randomRange(-spread, spread);
+    dir.normalize();
+
+    this.game.spawnBullet(this, origin, dir, {
+      velocity: p.gunVelocity,
+      damage: p.gunDamage,
+      penetration: p.gunPen,
+      caliber: p.gunCaliber,
+      type: "MG"
+    });
+    this.game.effects.muzzleFlash(origin, dir, p.gunCaliber > 15 ? 0.5 : 0.28);
+    if (this.isPlayer && Math.random() < 0.34) {
+      this.game.audio.shot(p.gunCaliber, 0.65);
+    }
+  }
+
+  dropNuke() {
+    if (this.nukes <= 0) return false;
+    if (!this.game.nukeAuthorized(this)) {
+      if (this.isPlayer) this.game.hud.message("核弹未授权", `需要 ${this.game.NUKE_COST} 分奖励分`, "warn", 1800);
+      return false;
+    }
+    this.nukes--;
+    this.bombCooldown = 2.5;
+    const forward = this.forward(new THREE.Vector3());
+    const origin = this.position.clone().addScaledVector(forward, 2.5);
+    origin.y -= 0.6;
+    this.game.spawnNuke(this, origin, this.velocity.clone());
+    if (this.isPlayer) {
+      this.game.hud.message("战术核弹已投放", "立即脱离爆炸范围！", "warn", 3000);
+      this.game.audio?.warning?.();
+    }
+    return true;
+  }
+
+  dropBomb() {
+    this.bayTimer = 1.2;
+    this.bombs--;
+    this.bombCooldown = 0.9;
+    const p = this.def.plane;
+    const origin = this.position.clone().add(new THREE.Vector3(0, -0.8, 0));
+    const dir = new THREE.Vector3(0, -1, 0).addScaledVector(this.forward(_forward), 0.18).normalize();
+    this.game.spawnBomb(this, origin, dir, {
+      velocity: this.speed * 0.45,
+      radius: p.bombRadius,
+      damage: p.bombDamage,
+      name: p.bombName
+    });
+    if (this.refs?.bombs?.[this.bombs]) {
+      this.refs.bombs[this.bombs].visible = false;
+    }
+    this.game.audio.ui();
+    this.game.hud.message(`已投下 ${p.bombName}`, "warn", 1.2);
+  }
+
+  resolveProjectile(projectile, worldPoint, worldDir) {
+    if (!this.alive) return null;
+    this.object.updateMatrixWorld();
+    const local = this.object.worldToLocal(worldPoint.clone());
+    let zone = "fuselage";
+    if (Math.abs(local.x) > 1.25) zone = "wing";
+    else if (local.z > 1.3) zone = "engine";
+    else if (local.z < -2.4) zone = "tail";
+    const damage = Math.max(projectile.damage, 8);
+    const result = this.damage.applyPenetration(zone, damage, projectile.owner);
+    try { this._severFromHit(zone, local, damage); } catch (err) { console.warn("[IRON THUNDER] sever failed:", err); }
+    this.game.effects.impact(worldPoint, worldDir.clone().negate(), "metal");
+    this.game.effects.sparks(worldPoint, 6, 0xffd28a);
+    this.game.audio.hit(true);
+    this.hitFlashTime = 0.12;
+    if (result.destroyed) this.destroy(projectile.owner);
+    return {
+      hit: true, penetrated: true, ricochet: false, zone,
+      damage: result.damage, module: result.module, crew: result.crew, destroyed: result.destroyed,
+      effectiveArmor: Math.round(this.def.armor.hullFront)
+    };
+  }
+
+  getZoneLabel(zone) {
+    return { wing: "机翼", engine: "发动机", tail: "尾翼", fuselage: "机身" }[zone] || "机身";
+  }
+}

@@ -1,0 +1,15 @@
+Shenyang J-16 "Hidden Dragon"
+================================
+
+Author:  andertan  (https://sketchfab.com/andertan)
+Source:  https://sketchfab.com/3d-models/shenyang-j16-hidden-dragon-2b950f910677457fbb52b6096f81e70b
+License: CC BY 4.0  (https://creativecommons.org/licenses/by/4.0/)
+
+Downloaded as J-16.glb for the IRON THUNDER prototype.
+
+Modifications at runtime: the model is scaled to a 21.9 m length, rotated so
+its nose points along the game's +Z forward axis, and centred on the origin.
+No geometry or texture pixels were edited.
+
+All other vehicle, terrain, effect and UI art in this project is generated
+procedurally in code and is not derived from this asset.
