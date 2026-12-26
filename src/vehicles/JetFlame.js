@@ -138,3 +138,22 @@ export function createAfterburner(nozzle, opts = {}) {
 
   return { group, shell, core, glow, rings, uniforms };
 }
+
+
+/**
+ * Shared afterburner rig for every jet model: given nozzle lip positions in
+ * model-root space, create the twin plumes (blue or warm) and attach them.
+ * Jet models only need to measure their nozzle centres; flame construction,
+ * shadows and colours live here.
+ */
+export function installAfterburners(root, nozzles, opts = {}) {
+  const blue = opts.blue !== false;
+  for (const nozzle of nozzles) {
+    const ab = createAfterburner(nozzle, { blue });
+    ab.group.traverse(o => {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    });
+    root.add(ab.group);
+  }
+}

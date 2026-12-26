@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "../../vendor/addons/loaders/GLTFLoader.js";
 import { isModelEnabled } from "../core/ModelSettings.js";
-import { createAfterburner } from "./JetFlame.js";
+import { installAfterburners } from "./JetFlame.js";
 import { installJ20Controls } from "./J20Controls.js";
 import { buildStoreMissile } from "./Stores.js";
 import { hasMissileModel, preloadMissile } from "../combat/MissileModel.js";
@@ -65,16 +65,8 @@ function prepare(scene) {
   root.name = "j20";
   root.add(inner);
 
-  for (const nozzle of NOZZLES) {
-    const ab = createAfterburner(nozzle, { blue: true });
-    ab.group.traverse(o => {
-      o.castShadow = false;
-      o.receiveShadow = false;
-    });
-    root.add(ab.group);
-  }
-
-  try { installJ20Controls(root); } catch (err) { console.warn('[IRON THUNDER] J-20 control surfaces unavailable:', err); }
+  // Shared afterburner rig (blue plumes) on the measured J-20 nozzle lips.
+  installAfterburners(root, NOZZLES, { blue: true });
 
   return root;
 }

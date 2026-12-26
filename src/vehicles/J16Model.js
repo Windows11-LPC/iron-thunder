@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "../../vendor/addons/loaders/GLTFLoader.js";
 import { isModelEnabled } from "../core/ModelSettings.js";
-import { createAfterburner } from "./JetFlame.js";
+import { installAfterburners } from "./JetFlame.js";
 
 /*
  * Shenyang J-16 "Hidden Dragon" by andertan (Sketchfab), CC-BY-4.0.
@@ -15,11 +15,13 @@ import { createAfterburner } from "./JetFlame.js";
 const J16_URL = new URL("../../assets/J-16.glb", import.meta.url).href;
 const J16_LENGTH = 21.9;
 
-// Measured from the loaded mesh: the two nozzle lips sit at z = -8.9 with the
-// engine centreline at y = -0.62, spaced ±1.12 m from the fuselage centre.
+// Nozzle centres measured from the two engine-pod mesh islands of J-16.glb
+// (game-space metres): left pod x -1.82..-0.50 / centre -1.16, right pod
+// 0.51..1.73 / centre 1.12; both y -2.31..-1.09 / centre -1.70; lip z -8.96.
+// (The old -0.62 value put the flames ~1 m above the real nozzles.)
 const NOZZLES = [
-  { x: -1.12, y: -0.62, z: -8.9 },
-  { x: 1.12, y: -0.62, z: -8.9 }
+  { x: -1.16, y: -1.70, z: -8.96 },
+  { x: 1.12, y: -1.70, z: -8.96 }
 ];
 
 let template = null;
@@ -62,17 +64,8 @@ function prepare(scene) {
   root.name = "j16";
   root.add(inner);
 
-  // Twin afterburners, positioned on the measured nozzle lips (game-space
-  // metres; the inner body is already scaled).  Plane.update drives them
-  // through refs.afterburners.
-  for (const nozzle of NOZZLES) {
-    const ab = createAfterburner(nozzle);
-    ab.group.traverse(o => {
-      o.castShadow = false;
-      o.receiveShadow = false;
-    });
-    root.add(ab.group);
-  }
+  // Shared afterburner rig (blue WS-10 plumes) on the real nozzle lips.
+  installAfterburners(root, NOZZLES, { blue: true });
 
   return root;
 }
