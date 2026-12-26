@@ -93,6 +93,9 @@ export class Vehicle {
 
   _updateDamageEffects(dt) {
     this.effectTimer += dt;
+    // Aircraft with freshly severed parts burn/smoke at the cut sections only
+    // (Plane._updateBurnStumps); don't also puff smoke from the plane centre.
+    if (this.def.type === "plane" && this.burnStumps?.length) return;
     const center = this.getCenter(new THREE.Vector3());
     const dmg = this.damage;
     if (dmg.fire) {

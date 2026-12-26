@@ -533,3 +533,9 @@ iron-thunder/
 - **断口燃烧冒黑烟**：`Plane._severPart()` 记录断口局部坐标（`burnStumps`），之后 9 s 内每 0.07 s 在断口调 `Effects.breakSmoke()`（新增：深黑/炭灰烟团 2–3.8 s、体积放大到 7 倍，叠橙色火焰）和 `Effects.fire()`；机翼/尾翼断开瞬间额外喷一次浓烟 + 火焰。断片（debris）也会持续冒烟。
 - **被击毁 → 解体 → 坠落 → 落地爆炸**：`destroy()` 原本就 `_severAll()` 断开两翼+尾翼；这次补上「残骸本体物理」——之前玩家/AI 阵亡后 `v.update()` 不再调用，`_updateCrash()` 永远不跑，机身停在半空。现在 `Game._update` 每帧对 `!alive` 的飞机调用 `update(dt, {})`：机身带自转与重力下坠、持续冒黑烟，触地时在 `_updateCrash` 触发第二次爆炸 `explosion(1.9, ground)` + `applyBlast(38 m, 480)`（只触发一次，`crashImpactDone`）；断片落地仍是各自二次爆炸。
 - **死亡镜头与重新部署**：玩家被击毁后，`_onPlayerDestroyed` 不再立刻弹面板，而是进入 **2.4 s 死亡镜头**（`deathCinematic`）：相机绕残骸从当前方位缓出环转 **30°**（ease-out），然后显示重新部署界面，5 s 倒计时结束后自动重生（期间相机持续更新）。重生会重置死亡状态。`_updatePlayer` 的 waiting 分支现在始终更新相机（原来只在鼠标未锁定时更新）。
+
+### 断口冒烟定位修正（0.3.15）
+
+- 之前断翼烟雾取的是分离部件的 group 原点。`splitAircraftParts()` 产出的部件组都在飞机原点，所以烟从整机中心冒，看起来“整个飞机在冒烟”。
+- 新增 `Plane._cutFaceLocal(group, key)`：只采样该部件**索引范围内的三角面顶点**（不能遍历 position 全量缓冲——所有部件共用 3004 个顶点），取靠近机身连接处 12% 带（机翼：靠近翼根的内侧带；尾翼：z 最大的前缘带）的质心作为断口局部坐标；实测 J-20 右翼断口 `[2.10, -0.56, -1.12]`（翼根），不再是 `[0,0,0]`。
+- `_updateBurnStumps` 在每个断口局部坐标处持续喷 `breakSmoke` + `fire`；`_updateCrash` 不再从机身中心冒烟（改为只靠断口 burnStumps，摧毁时延长到 14 s）；`Vehicle._updateDamageEffects` 在飞机有 burnStumps 时跳过“整机中心低结构/起火冒烟”，避免全机冒烟。
