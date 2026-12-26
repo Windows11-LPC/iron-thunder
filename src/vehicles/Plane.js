@@ -583,8 +583,14 @@ export class Plane extends Vehicle {
     this.forward(_forward);
     const climb = _forward.y;
     if (this.landed) {
-      const brake = this.throttle > 0.6 ? 5 : 18;
-      this.speed = Math.max(0, this.speed - brake * dt);
+      // Ground roll: with the throttle opened up the jet spools up to a
+      // takeoff speed; with the throttle closed the brakes/wheel drag stop it.
+      if (this.throttle > 0.6) {
+        const takeoffSpeed = p.minSpeed * 1.08;
+        this.speed += (takeoffSpeed - this.speed) * (1 - Math.exp(-dt * 0.9));
+      } else {
+        this.speed = Math.max(0, this.speed - 18 * dt);
+      }
       this.stalled = false;
     } else {
       // External stores add drag: top speed and throttle response are scaled.
@@ -657,16 +663,24 @@ export class Plane extends Vehicle {
 
     if (this.landed) {
       this.position.y = groundNow + clearance;
-      // Level the airframe out along the ground.
+      // Level the airframe out along the ground while taxiing.  Once the jet
+      // has enough roll speed the pilot may pull the nose up (rotation) — do
+      // not keep slerping it back to level, or takeoff becomes impossible.
       const flat = new THREE.Vector3(_forward.x, 0, _forward.z);
       if (flat.lengthSq() > 1e-4) flat.normalize();
       const level = new THREE.Quaternion().setFromEuler(
         new THREE.Euler(0, Math.atan2(flat.x, flat.z), 0, "YXZ")
       );
-      this.object.quaternion.slerp(level, clamp(dt * 2.4, 0, 1));
+      const rotationSpeed = p.minSpeed * 0.68;
+      // "Pulling back" on the ground = the mouse guide points above the horizon.
+      // Only then may the nose rotate up; otherwise the jet keeps settling flat
+      // (a plain touchdown will not bounce straight back into the air).
+      const wantRotate = this.guideDir ? this.guideDir.y > 0.10 : false;
+      if (this.speed < rotationSpeed || !wantRotate) this.object.quaternion.slerp(level, clamp(dt * 2.4, 0, 1));
       // Rotate the nose up with enough speed to lift off again (with a
       // short grace period so a bumpy touchdown does not instantly un-land).
-      if (this.time - (this.landedAt || 0) > 0.8 && this.pitchAngle > 0.12 && this.speed > 62) {
+      const liftoffSpeed = p.minSpeed * 0.85;
+      if (wantRotate && this.time - (this.landedAt || 0) > 0.8 && this.pitchAngle > 0.12 && this.speed > liftoffSpeed) {
         this.landed = false;
         if (this.isPlayer) this.game.hud.message("起飞", "已离开跑道", "info", 1200);
       }
@@ -682,7 +696,7 @@ export class Plane extends Vehicle {
         this.angular.set(0, 0, 0);
         if (this.isPlayer && this.landNotice <= 0) {
           this.landNotice = 3;
-          this.game.hud.message("已着陆", "滑行到指挥点补给，操作不当会坠毁", "info", 2600);
+          this.game.hud.message("已着陆", "按住 W 加速并拉杆抬头可再次起飞；滑行到指挥点可补给", "info", 2600);
           this.game.audio.hit(false);
         }
       } else {

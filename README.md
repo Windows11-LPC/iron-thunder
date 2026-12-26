@@ -521,3 +521,9 @@ iron-thunder/
 
 - **自写源代码**（`src/`、`server/`、`tools/`、`index.html`、`styles.css` 等原项目文件）采用 **MIT + No Capture License (MITNC-1.1)**，SPDX：`LicenseRef-MITNC-1.1`，版权人 **The Shop**（2026）。这是 **Source-Available License（非 OSI 开源）**：以 MIT 为基础，附加“不向特定限制/设卡的基础模型提供方授权（No Capture）”条款；全文见根目录 [`LICENSE`](LICENSE)，分发时须保留版权声明、完整许可、SPDX 标识与相关 CMI。
 - **第三方模型、贴图、库不在该许可范围内**，仍遵循各自授权（见上文「模型授权」各节与 `assets/*-LICENSE.txt`）：J-20 为 CC BY-NC 4.0；J-16 / HQ-19 / Sky Flash 为 CC BY 4.0；ZTZ-99A 为 Sketchfab Standard（不可单独再分发模型文件）；`assets/wt/` 等 War Thunder 提取模型不可再分发；`vendor/three.module.js` 为 MIT。
+
+### 修复落地后无法再起飞（0.3.13）
+
+- 原因：落地状态里有两条死逻辑——① 滑跑时 `brake = throttle>0.6 ? 5 : 18`，即使全油门也在掉速，永远到不了 62 m/s；② 每帧把机头 slerp 回水平（2.4/s），玩家拉杆的抬头被抵消，`pitchAngle > 0.12` 永远不满足。
+- 现在：落地后油门 > 60% 时向 `minSpeed × 1.08` 加速滑跑（收油门则 18 m/s² 刹停）；速度达到 `minSpeed × 0.68` 且鼠标引导针指向上方（`guideDir.y > 0.10`，即拉杆）时不再强制压平，机头可正常抬起；`pitchAngle > 0.12` 且速度 > `minSpeed × 0.85` 时离地（`landed=false`）。
+- 着陆时如果没拉杆，仍然持续压平+减速，不会触地弹起；实测落地（95 m/s）→ 滑跑 → 拉杆 → 离地爬升正常。HUD 着陆提示改为“按住 W 加速并拉杆抬头可再次起飞”。
