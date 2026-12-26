@@ -50,6 +50,9 @@ export const AB_FRAG = `
 
 export function createAfterburner(nozzle, opts = {}) {
   const blue = !!opts.blue;
+  // Nozzle radius drives every piece of the rig so the glow disc never pokes
+  // through the airframe (J-20 nozzle r≈0.27 m, J-16 r≈0.55 m).
+  const R = opts.radius || 0.3;
   const group = new THREE.Group();
   group.name = "j16-afterburner";
   group.userData.afterburner = true;
@@ -78,7 +81,7 @@ export function createAfterburner(nozzle, opts = {}) {
   // Cylinder axis: +Y is the tail after the -90° rotation, so the wide end
   // points aft and the nozzle-sized end stays at the lip.
   const shell = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.32, 0.24, 1, 20, 1, true),
+    new THREE.CylinderGeometry(R * 1.25, R, 1, 20, 1, true),
     shellMat
   );
   shell.name = "j16-ab-shell";
@@ -95,7 +98,7 @@ export function createAfterburner(nozzle, opts = {}) {
     depthWrite: false,
     side: THREE.DoubleSide
   });
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.12, 0.34, 14, 1, true), coreMat);
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.6, R * 0.45, 0.34, 14, 1, true), coreMat);
   core.name = "j16-ab-core";
   core.rotation.x = -Math.PI / 2;
   core.position.z = -0.17;
@@ -111,9 +114,9 @@ export function createAfterburner(nozzle, opts = {}) {
     depthWrite: false,
     side: THREE.DoubleSide
   });
-  const glow = new THREE.Mesh(new THREE.CircleGeometry(0.4, 20), glowMat);
+  const glow = new THREE.Mesh(new THREE.CircleGeometry(R * 0.95, 20), glowMat);
   glow.name = "j16-ab-glow";
-  glow.position.z = 0.02;
+  glow.position.z = -0.04;
   group.add(glow);
 
   // Shock diamonds (Mach rings), placed as fractions of the plume length so
@@ -130,7 +133,7 @@ export function createAfterburner(nozzle, opts = {}) {
       depthWrite: false,
       side: THREE.DoubleSide
     });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17 - i * 0.015, 0.011, 6, 22), mat);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(R * (0.6 - i * 0.05), R * 0.04, 6, 22), mat);
     ring.position.z = -(0.06 + i * 0.06);
     rings.add(ring);
   }
@@ -149,7 +152,7 @@ export function createAfterburner(nozzle, opts = {}) {
 export function installAfterburners(root, nozzles, opts = {}) {
   const blue = opts.blue !== false;
   for (const nozzle of nozzles) {
-    const ab = createAfterburner(nozzle, { blue });
+    const ab = createAfterburner(nozzle, { blue, radius: nozzle.radius ?? opts.radius });
     ab.group.traverse(o => {
       o.castShadow = false;
       o.receiveShadow = false;

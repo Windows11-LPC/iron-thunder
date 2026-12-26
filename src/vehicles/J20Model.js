@@ -24,8 +24,8 @@ const J20_LENGTH = 20.3;
 // (ring radius ≈ 0.27 m).  The earlier ±0.95 / z -10.05 pair and the ±1.665
 // pair were both outside the real rings.
 const NOZZLES = [
-  { x: -0.63, y: -0.46, z: -8.72 },
-  { x: 0.63, y: -0.46, z: -8.72 }
+  { x: -0.63, y: -0.46, z: -8.72, radius: 0.27 },
+  { x: 0.63, y: -0.46, z: -8.72, radius: 0.27 }
 ];
 
 let template = null;

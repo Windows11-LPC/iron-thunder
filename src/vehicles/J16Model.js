@@ -17,11 +17,12 @@ const J16_LENGTH = 21.9;
 
 // Nozzle centres measured from the two engine-pod mesh islands of J-16.glb
 // (game-space metres): left pod x -1.82..-0.50 / centre -1.16, right pod
-// 0.51..1.73 / centre 1.12; both y -2.31..-1.09 / centre -1.70; lip z -8.96.
-// (The old -0.62 value put the flames ~1 m above the real nozzles.)
+// 0.51..1.73 / centre 1.12.  Lip-ring vertices (z -8.90..-8.96) span
+// x 1.1 m / y 1.28 m -> centre y -1.46, lip z -8.94, radius ~0.55 m.
+// (The pod bbox centre -1.70 was pulled down by ventral geometry.)
 const NOZZLES = [
-  { x: -1.16, y: -1.70, z: -8.96 },
-  { x: 1.12, y: -1.70, z: -8.96 }
+  { x: -1.20, y: -1.46, z: -8.94, radius: 0.55 },
+  { x: 1.11, y: -1.46, z: -8.94, radius: 0.55 }
 ];
 
 let template = null;
