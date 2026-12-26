@@ -21,8 +21,8 @@ const J16_LENGTH = 21.9;
 // x 1.1 m / y 1.28 m -> centre y -1.46, lip z -8.94, radius ~0.55 m.
 // (The pod bbox centre -1.70 was pulled down by ventral geometry.)
 const NOZZLES = [
-  { x: -1.20, y: -1.46, z: -8.94, radius: 0.55 },
-  { x: 1.11, y: -1.46, z: -8.94, radius: 0.55 }
+  { x: -1.20, y: -1.36, z: -8.94, radius: 0.45 },
+  { x: 1.11, y: -1.36, z: -8.94, radius: 0.45 }
 ];
 
 let template = null;

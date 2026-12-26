@@ -513,3 +513,6 @@ iron-thunder/
   - J-16 半径 0.55 m → 火焰粗细与它的大喷口匹配（原 0.32 m 太细）。
 - `NOZZLES` 每项可带 `radius`，`installAfterburners` 自动传给 `createAfterburner`。
 
+### J-16 火焰微调（0.3.12）
+
+- J-16 喷口火焰中心 y -1.46 → **-1.36**（上移 0.10 m），喷口半径 0.55 → **0.45 m**（火焰直径缩小约 18%）。
