@@ -516,3 +516,8 @@ iron-thunder/
 ### J-16 火焰微调（0.3.12）
 
 - J-16 喷口火焰中心 y -1.46 → **-1.36**（上移 0.10 m），喷口半径 0.55 → **0.45 m**（火焰直径缩小约 18%）。
+
+## 许可证（License）
+
+- **自写源代码**（`src/`、`server/`、`tools/`、`index.html`、`styles.css` 等原项目文件）采用 **MIT + No Capture License (MITNC-1.1)**，SPDX：`LicenseRef-MITNC-1.1`，版权人 **The Shop**（2026）。这是 **Source-Available License（非 OSI 开源）**：以 MIT 为基础，附加“不向特定限制/设卡的基础模型提供方授权（No Capture）”条款；全文见根目录 [`LICENSE`](LICENSE)，分发时须保留版权声明、完整许可、SPDX 标识与相关 CMI。
+- **第三方模型、贴图、库不在该许可范围内**，仍遵循各自授权（见上文「模型授权」各节与 `assets/*-LICENSE.txt`）：J-20 为 CC BY-NC 4.0；J-16 / HQ-19 / Sky Flash 为 CC BY 4.0；ZTZ-99A 为 Sketchfab Standard（不可单独再分发模型文件）；`assets/wt/` 等 War Thunder 提取模型不可再分发；`vendor/three.module.js` 为 MIT。

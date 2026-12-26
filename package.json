@@ -2,6 +2,8 @@
   "name": "iron-thunder",
   "version": "1.0.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "spdxLicense": "LicenseRef-MITNC-1.1",
   "type": "module",
   "description": "IRON THUNDER 联机房间服务器（WebSocket + 房间/延迟补偿/丢包重发/断线重连）",
   "scripts": {
