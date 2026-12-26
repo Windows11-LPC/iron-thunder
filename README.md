@@ -153,7 +153,7 @@ PL-15 / PL-16 / PL-17 的飞行视觉使用外部导弹模型作为外形代用�
 车库与战斗里的 ZTZ-99A 已替换为外部 glTF 模型（`assets/ztz99a/scene.gltf` + `scene.bin`）：
 
 - **[OD]ZTZ-99AG 99A改型 过渡用主战坦克** — 作者 [EXcalibur117](https://sketchfab.com/EXcalibur117)，[Sketchfab 原始页面](https://sketchfab.com/3d-models/odztz-99ag-99a-c0f6f0da3ba34202bedde937fc136ecc)。
-- 授权为 **Sketchfab Standard（Free Standard）**，不是 CC-BY：可本地使用与修改，但**不能把模型文件本身单独再分发**。授权原文见 `assets/ztz99a/license.txt`。仓库只保留本地演示用途。
+- 授权为 **Sketchfab Standard（Free Standard）**，不是 CC-BY：可在全球、各类媒介、商业或非商业使用并制作衍生作品；本项目是把模型**作为游戏资产整合进项目**（不是单独再分发模型文件），这是允许的。限制在于不能把模型本身单独再分发/转售或做成素材包。授权原文见 `assets/ztz99a/license.txt`。
 - 源场景是 432 个扁平 mesh（488,730 三角面、25 个纯色材质），没有现成的炮塔总成节点。`src/vehicles/ZTZ99AModel.js` 在加载时：
   1. 按世界包围盒把零件分成 **车体 / 炮塔 / 炮管** 三组（炮塔环枢轴 `(0, 1.49, 0)`，炮耳轴 `(0, 1.76, 1.30)`）；
   2. 把节点变换烘焙进顶点，并按材质合并 —— 432 个 draw call 降到 **34 个 mesh**；
