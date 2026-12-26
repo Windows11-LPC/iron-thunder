@@ -322,9 +322,9 @@ export const VEHICLES = [
       short: "HQ-19 SAM",
       caliber: 0,
       pen: 0,
-      damage: 800,
-      velocity: 950,
-      reload: 7.5,
+      damage: 320,
+      velocity: 780,
+      reload: 11,
       traverse: 70,
       elevationMin: -5,
       elevationMax: 82,
@@ -644,16 +644,18 @@ export const MISSILES = {
     desc: "红外成像格斗弹，会被干扰弹诱骗。"
   },
   r73: {
-    id: "r73", name: "R-73", code: "R-73", range: 240,
-    speed: 370, turnRate: 2.9, damage: 560, radius: 14, life: 6,
-    seeker: "IR", flareResistance: 0.42,
+    id: "r73", name: "R-73", code: "R-73", range: 200,
+    speed: 370, turnRate: 2.0, damage: 340, radius: 12, life: 6,
+    seeker: "IR", flareResistance: 0.55,
     desc: "红外格斗弹，可以被干扰弹骗走。"
   },
   hq19: {
-    id: "hq19", name: "HQ-19", code: "HQ-19", range: 1400,
-    speed: 620, turnRate: 3.2, damage: 800, radius: 20, life: 14,
-    seeker: "ARH",
-    desc: "区域防空/反导拦截弹，雷达制导，干扰弹无效。"
+    // Balance pass: slower, far less agile and no longer a one-shot kill;
+    // C chaff/flares can now seduce it, matching the "C 干扰弹" HUD warning.
+    id: "hq19", name: "HQ-19", code: "HQ-19", range: 1000,
+    speed: 500, turnRate: 1.15, damage: 320, radius: 14, life: 11,
+    seeker: "ARH", chaffVulnerable: true, flareResistance: 0.5,
+    desc: "区域防空/反导拦截弹，雷达制导；C 干扰弹（箔条）可诱骗，急转/贴地也能甩掉。"
   }
 };
 

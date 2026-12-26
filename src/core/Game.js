@@ -1535,7 +1535,7 @@ export class Game {
       if (v.lockTarget === p) { radar = v; break; }
     }
     if (radar) {
-      this.hud.setMissileWarning(`⚠ 雷达锁定 · ${radar.def.name}`);
+      this.hud.setMissileWarning(`⚠ 雷达锁定 · ${radar.def.name} · C 干扰弹`);
       if (this.missileWarningTimer <= 0) {
         this.missileWarningTimer = 1.1;
         this.audio.warning();

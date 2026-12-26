@@ -202,8 +202,9 @@ export class Missile {
       return;
     }
 
-    // IR seekers can be seduced by flares; radar seekers (PL-15/16/17) cannot.
-    if (this.seeker === "IR" && !this.decoyed) this._checkDecoys(dt);
+    // IR seekers can be seduced by flares; radar seekers normally cannot, but
+    // SAMs flagged chaffVulnerable (HQ-19) can be decoyed by the same C key.
+    if ((this.seeker === "IR" || this.def.chaffVulnerable) && !this.decoyed) this._checkDecoys(dt);
 
     if (this.target?.alive) {
       const desired = this._guidancePoint(new THREE.Vector3()).sub(this.position).normalize();

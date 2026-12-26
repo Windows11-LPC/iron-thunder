@@ -13,6 +13,7 @@ export class Spaag extends Tank {
     super(game, def, team, options);
     this.lockTarget = null;
     this.lockPing = 0;
+    this.lockTime = 0;
   }
 
   _acquireAirTarget() {
@@ -24,7 +25,7 @@ export class Spaag extends Tank {
       const d = this.position.distanceTo(v.position);
       // Low-observable airframes shrink the radar detection range.
       const stealth = v.stealth ?? v.def.plane?.stealth ?? 1;
-      if (d > 1500 * stealth) continue;
+      if (d > 1000 * stealth) continue;
       // Terrain masking: hugging a ridge or flying low breaks the radar lock.
       if (!this.game._lineOfSight(radar, v.position)) continue;
       if (d < bestScore) {
@@ -37,12 +38,17 @@ export class Spaag extends Tank {
 
   update(dt, controls = {}) {
     const target = this._acquireAirTarget();
+    // Continuous radar lock time: switching/losing the target resets it, so
+    // the AI SAM must hold a lock for 1.5 s before it may launch (the HUD shows
+    // "雷达锁定" during this window, giving the player time to react).
+    if (target && this.lockTarget === target) this.lockTime += dt;
+    else this.lockTime = 0;
     this.lockTarget = target;
     if (target) this.setAimPoint(target.getCenter(new THREE.Vector3()));
 
     super.update(dt, controls);
 
-    if (!this.isPlayer && this.alive && this.lockTarget && this.reload <= 0) {
+    if (!this.isPlayer && this.alive && this.lockTarget && this.reload <= 0 && this.lockTime >= 1.5) {
       this.tryFire();
     }
   }
@@ -57,6 +63,7 @@ export class Spaag extends Tank {
     }
 
     ammo.count--;
+    this.lockTime = 0; // next shot needs a fresh 1.5 s lock
     this.reload = this.def.gun.reload * this.damage.reloadFactor;
     this.recoil = 0.7;
     this.lastFireTime = this.time;
