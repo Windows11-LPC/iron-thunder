@@ -300,6 +300,17 @@ export class Effects {
     }
   }
 
+  // Carry the flash forward briefly so a fast jet cannot outrun it in one frame.
+  airBurst(pos, velocity) {
+    for (let i = -1; i <= 1; i++) {
+      const f = this._fireball(pos, i ? 2.3 : 3.6);
+      f.velocity = velocity.clone();
+      f.velocity.x += i * 10;
+      f.velocity.y += i ? 3 : 0;
+      f.maxLife = i ? 0.48 : 0.62;
+    }
+  }
+
   _fireball(pos, scale) {
     const group = new THREE.Group();
     group.position.copy(pos);
@@ -318,7 +329,9 @@ export class Effects {
     inner.scale.setScalar(scale * 1.35);
     group.add(inner);
     this.scene.add(group);
-    this.fireballs.push({ mesh: group, life: 0, maxLife: 0.78, startScale: scale, outer, inner });
+    const ball = { mesh: group, life: 0, maxLife: 0.78, startScale: scale, outer, inner };
+    this.fireballs.push(ball);
+    return ball;
   }
 
   _scorch(pos, scale) {
@@ -806,6 +819,10 @@ export class Effects {
 
     for (let i = this.fireballs.length - 1; i >= 0; i--) {
       const f = this.fireballs[i];
+      if (f.velocity) {
+        f.mesh.position.addScaledVector(f.velocity, dt);
+        f.velocity.multiplyScalar(Math.exp(-0.42 * dt));
+      }
       f.life += dt;
       const t = f.life / f.maxLife;
       if (t >= 1) {

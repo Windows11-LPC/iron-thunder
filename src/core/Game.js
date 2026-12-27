@@ -520,7 +520,10 @@ export class Game {
     // Wreck physics for destroyed planes (player + bots): they keep falling,
     // spinning, burning and trigger the ground-impact explosion in _updateCrash.
     for (const v of this.vehicles) {
-      if (v.def.type === "plane" && !v.alive) v.update(dt, {});
+      if (v.def.type === "plane" && !v.alive) {
+        v.update(dt, {});
+        if (v === this.player) this._updateCamera(dt);
+      }
     }
     this._resolveVehicleCollisions(dt);
     for (const aa of this.aaGuns) aa.update(dt);
@@ -578,10 +581,9 @@ export class Game {
 
     if (this.playerWaiting) {
       if (this.deathCinematic > 0) {
-        // Short death cinematic: the camera orbits the falling wreck by ~30°
-        // before the respawn/deploy overlay appears.
+        // The orbit clock starts on impact, not at missile detonation.
+        if (!p.crashImpactDone) return;
         this.deathCinematic = Math.max(0, this.deathCinematic - dt);
-        this._updateCamera(dt);
         if (this.deathCinematic <= 0) {
           this.hud.showDeath(this.deathInfo || { killer: "战场", score: this.stats.score });
           this.hud.updateRespawn(this.playerRespawnTimer, 5, false);
@@ -595,7 +597,7 @@ export class Game {
       } else {
         this.hud.updateRespawn(this.playerRespawnTimer, 5, false);
       }
-      this._updateCamera(dt);
+      if (p.def.type !== "plane") this._updateCamera(dt);
       return;
     }
 
@@ -1091,6 +1093,18 @@ export class Game {
   }
 
   _updatePlaneCamera(dt, p) {
+    if (!p.alive) {
+      const c = p.position;
+      const angle = this.deathOrbitBase + (1 - (this.deathCinematic / 2.4) ** 3) * Math.PI / 6;
+      const radius = 30 - 6 * Math.min(1, p.crashTimer / 1.5);
+      const x = c.x + Math.sin(angle) * radius, z = c.z + Math.cos(angle) * radius;
+      this.camera.position.set(x, Math.max(c.y + 9, this.world.heightAt(x, z) + 5), z);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(c);
+      this.camera.fov = damp(this.camera.fov, 60, 4, dt);
+      this.camera.updateProjectionMatrix();
+      return;
+    }
     if (this.freeLook) {
       this._updateFreeOrbitCamera(dt, p);
       return;
@@ -1141,21 +1155,6 @@ export class Game {
     const targetFov = 64 + speedRatio * 3;
     this.camera.fov = damp(this.camera.fov, targetFov, 2.6, dt);
     this.camera.updateProjectionMatrix();
-    if (!p.alive) {
-      // Death orbit: start from the current camera bearing around the wreck and
-      // sweep ~30° over the death cinematic (ease-out), then hold.
-      const c = p.position;
-      const k = this.deathCinematic > 0 ? clamp((this.time - this.deathOrbitStart) / 2.4, 0, 1) : 1;
-      const ang = (this.deathOrbitBase || 0) + (1 - Math.pow(1 - k, 3)) * (Math.PI / 6);
-      const rad = 24;
-      this.camera.position.x = c.x + Math.sin(ang) * rad;
-      this.camera.position.z = c.z + Math.cos(ang) * rad;
-      this.camera.position.y = Math.max(c.y + 8, this.world.heightAt(c.x, c.z) + 6);
-      this.camera.up.set(0, 1, 0);
-      this.camera.lookAt(c);
-      this.camera.fov = damp(this.camera.fov, 60, 4, dt);
-      this.camera.updateProjectionMatrix();
-    }
   }
 
   getViewYaw() {
@@ -1411,7 +1410,6 @@ export class Game {
         this.camera.position.x - this.player.position.x,
         this.camera.position.z - this.player.position.z
       );
-      this.deathOrbitStart = this.time;
       this.hud.message("载具被击毁", "残骸坠落中…", "warn", 2200);
     } else {
       this.hud.showDeath(info);
@@ -1665,8 +1663,22 @@ export class Game {
     if (!group) return;
     this.scene.attach(group);
     group.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(group);
+    // Split meshes retain the whole aircraft vertex buffer. Bound only the
+    // indexed triangles and rotate each fragment about its own centre.
+    const box = new THREE.Box3(), point = new THREE.Vector3();
+    group.traverse(o => {
+      if (!o.isMesh) return;
+      const { index, attributes: { position } } = o.geometry;
+      for (let i = 0; i < (index || position).count; i++) {
+        box.expandByPoint(point.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(o.matrixWorld));
+      }
+    });
     const center = box.getCenter(new THREE.Vector3());
+    const pivot = new THREE.Group();
+    pivot.position.copy(center);
+    this.scene.add(pivot);
+    pivot.attach(group);
+    group = pivot;
     const size = box.getSize(new THREE.Vector3()).length();
     group.userData.debris = {
       vel: velocity.clone(),
@@ -1678,7 +1690,6 @@ export class Game {
       center
     };
     this.aircraftDebris.push(group);
-    this.effects.damageSmoke(center, 1.2);
   }
 
   _updateAircraftDebris(dt) {
@@ -1688,8 +1699,8 @@ export class Game {
       const d = g.userData.debris;
       if (!d) { this.aircraftDebris.splice(i, 1); continue; }
       d.life += dt;
-      d.vel.y -= 12.5 * dt;
-      d.vel.multiplyScalar(Math.exp(-0.14 * dt));
+      d.vel.y -= 28 * dt;
+      d.vel.multiplyScalar(Math.exp(-0.08 * dt));
       g.position.addScaledVector(d.vel, dt);
       g.rotateX(d.spin.x * dt);
       g.rotateY(d.spin.y * dt);
@@ -1704,22 +1715,17 @@ export class Game {
         const p = g.position.clone();
         p.y = ground + 1.0;
         // Secondary explosion when the severed part hits the ground.
-        this.effects.explosion(p, 1.8, true);
+        this.effects.explosion(p, 1.1, true);
         this.audio.explosion(Math.min(1, this.volumeAt(p)));
         this.applyBlast(p, 36, 520, d.owner);
         this.aircraftDebris.splice(i, 1);
+        this.scene.remove(g);
         g.traverse(o => {
           if (o.isMesh) {
             o.geometry?.dispose?.();
-            const mats = Array.isArray(o.material) ? o.material : [o.material];
-            mats.forEach(m => m?.dispose?.());
           }
         });
         continue;
-      }
-      if (d.life > 26) {
-        this.scene.remove(g);
-        this.aircraftDebris.splice(i, 1);
       }
     }
   }

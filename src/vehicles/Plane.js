@@ -1087,8 +1087,8 @@ export class Plane extends Vehicle {
 
     const out = new THREE.Vector3(key === "wingLeft" ? -1 : key === "wingRight" ? 1 : 0, key === "tail" ? -0.15 : 0.12, key === "tail" ? -0.7 : -0.25);
     out.applyQuaternion(this.object.quaternion).normalize();
-    const vel = this.velocity.clone().multiplyScalar(0.86)
-      .addScaledVector(out, key === "tail" ? 10 : 15)
+    const vel = this.velocity.clone()
+      .addScaledVector(out, key === "tail" ? 19 : 26)
       .add(new THREE.Vector3(randomRange(-2, 2), randomRange(0, 3), randomRange(-2, 2)));
     // The break point burns.  Do NOT use the part's origin (it sits at the
     // fuselage centre for split groups): compute the centroid of the part's
@@ -1141,9 +1141,7 @@ export class Plane extends Vehicle {
       this.game.effects.impact(this.getCenter(new THREE.Vector3()), new THREE.Vector3(0, 1, 0), "ground");
       this._ensureAirframeParts();
       if (this.airframeParts) {
-        if (res.destroyed) {
-          this._severAll();
-        } else if (res.damage >= 10) {
+        if (!res.destroyed && res.damage >= 10) {
           if (Math.random() < 0.75) this._severPart(Math.random() < 0.5 ? "wingLeft" : "wingRight");
           if (Math.random() < 0.55) this._severPart("tail");
         }
@@ -1156,10 +1154,11 @@ export class Plane extends Vehicle {
     if (!this.alive) return;
     this.postStall = false;
     this.crashImpactDone = false;
-    for (const st of this.burnStumps || []) st.t = Math.max(st.t, 14);
-    try { this._severAll(); } catch (err) { console.warn("[IRON THUNDER] sever on destroy failed:", err); }
+    for (const ab of this.refs?.afterburners || []) (ab.group || ab).visible = false;
     if (this.vaporCone?.mesh) this.vaporCone.mesh.visible = false;
     super.destroy(attacker);
+    this.crashVel.y = Math.min(this.crashVel.y, 0);
+    this.game.effects.airBurst(this.position, this.crashVel);
   }
 
   _updateBurnStumps(dt) {
@@ -1181,27 +1180,33 @@ export class Plane extends Vehicle {
   }
 
   _updateCrash(dt) {
+    if (this.crashImpactDone) return;
     this.crashTimer += dt;
     this.crashVel.y -= 22 * dt;
     this.position.addScaledVector(this.crashVel, dt);
     this.object.rotation.x += this.crashSpin.x * dt;
     this.object.rotation.y += this.crashSpin.y * dt;
     this.object.rotation.z += this.crashSpin.z * dt;
+    const nose = this.forward(new THREE.Vector3()).multiplyScalar((this.def.plane.length || 10) * 0.48).add(this.position);
+    const noseGround = this.game.world.heightAt(nose.x, nose.z);
     const ground = this.game.world.heightAt(this.position.x, this.position.z);
-    if (this.position.y < ground + 0.8) {
-      this.position.y = ground + 0.8;
+    const noseHit = nose.y <= noseGround;
+    const impact = noseHit || this.position.y <= ground + 0.8;
+    if (!this.breakupDone && (this.crashTimer >= 0.12 || impact)) {
+      this.breakupDone = true;
+      this._severAll();
+      for (const st of this.burnStumps) st.t = 14;
+    }
+    if (impact) {
+      this.position.y += Math.max(ground + 0.8 - this.position.y, noseGround - nose.y);
       this.crashVel.set(0, 0, 0);
-      this.crashSpin.multiplyScalar(0.9);
-      if (!this.crashImpactDone) {
-        // The burning wreck hits the ground: a second explosion + blast.
-        this.crashImpactDone = true;
-        const c = this.position.clone();
-        c.y = ground + 1.2;
-        this.game.effects.explosion(c, 1.9, true);
-        this.game.audio.explosion(this.isPlayer ? 0.8 : 0.55);
-        this.game.applyBlast(c, 38, 480, this.lastAttacker);
-        this.game.effects._shake = Math.max(this.game.effects._shake || 0, 1.2);
-      }
+      this.crashImpactDone = true;
+      const c = noseHit ? nose : this.position.clone();
+      c.y = (noseHit ? noseGround : ground) + 1.2;
+      this.game.effects.explosion(c, 2.5, true);
+      this.game.audio.explosion(this.isPlayer ? 0.8 : 0.55);
+      this.game.applyBlast(c, 38, 480, this.lastAttacker);
+      this.game.effects._shake = Math.max(this.game.effects._shake || 0, 1.2);
     }
     // Smoke & flame now come from the severed cross-sections recorded in
     // burnStumps (see _updateBurnStumps), not from the whole airframe centre.
