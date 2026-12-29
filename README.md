@@ -15,14 +15,6 @@
 
 双击 `start.bat`，浏览器打开 <http://127.0.0.1:8080/>。
 
-### 当前预览
-
-开发预览服务器已在 **<http://127.0.0.1:8123/>** 运行（绑定 `0.0.0.0`，使用禁用缓存的 `serve.py`）。如果服务器停了：
-
-```bash
-cd C:\Users\Administrator\Desktop\STORAGE\repositories\iron-thunder
-python serve.py 8080
-```
 
 ### 进不去时
 
