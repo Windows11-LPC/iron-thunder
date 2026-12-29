@@ -4,10 +4,6 @@
 
 > 这是受 War Thunder 玩法启发的独立技术原型，不是 War Thunder 的复刻，也与 Gaijin Entertainment 无任何关联。除 J-16、导弹与 ZTZ-99A 三份外部模型外，其余美术均为代码生成的几何体，没有使用任何游戏原始素材。
 
-**项目位置：** `C:\Users\Administrator\Desktop\STORAGE\repositories\iron-thunder`
-
-![J-16 车库](screenshots/hangar-j16.png)
-
 ## 运行
 
 > `start.bat` 使用 **CRLF + ASCII** 保存。如果编辑器 / Git 把它改成 LF 换行或 UTF-8，cmd 会把 `/d`、`0`、`level` 之类的词当成命令并报“不是内部或外部命令”——把换行改回 CRLF 即可。
