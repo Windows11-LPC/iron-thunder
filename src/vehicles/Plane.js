@@ -16,6 +16,7 @@ const _guideAim = new THREE.Vector3();
 const _guideAxis = new THREE.Vector3();
 const _unitZ = new THREE.Vector3(0, 0, 1);
 const _worldUp = new THREE.Vector3(0, 1, 0);
+const GRAVITY = 9.81;
 
 export class Plane extends Vehicle {
   constructor(game, def, team, options = {}) {
@@ -26,6 +27,10 @@ export class Plane extends Vehicle {
     this.object.position.y = options.position?.y ?? 110;
 
     this.speed = options.speed ?? 135;
+    // World-downward velocity not already supplied by the nose direction (m/s).
+    // Gravity accelerates it; aerodynamic lift and vertical drag oppose it.
+    this.sinkRate = 0;
+    this.engineOut = false;
     this.throttle = def.plane.throttle;
     this.angular = new THREE.Vector3();
     this.ctrlPitch = 0;
@@ -395,6 +400,23 @@ export class Plane extends Vehicle {
     this.guideDir.copy(dir).normalize();
   }
 
+  /** Advance the throttle, or spool down to zero if the engine has flamed out. */
+  _updateThrottle(dt, controls = {}) {
+    if (this.engineOut) {
+      this.throttle = Math.max(0, this.throttle - dt * 2.4);
+      return;
+    }
+    // Military thrust runs 0.05–1.00; holding boost (Shift) pushes into the
+    // afterburner range up to 1.30 and settles back to 1.00 when released.
+    const boost = !!controls.boost;
+    let throttle = this.throttle;
+    if (boost) throttle += dt * 1.6;
+    else if ((controls.throttleDelta || 0) !== 0) throttle += controls.throttleDelta * dt * 2.2;
+    else if (throttle > 1) throttle = Math.max(1, throttle - dt * 1.3);
+    this.throttle = clamp(throttle, 0.05, boost ? 1.3 : 1);
+    if (!boost && this.throttle > 1) this.throttle = 1;
+  }
+
   update(dt, controls = {}) {
     this.updateCommon(dt);
     this._updateBurnStumps(dt);
@@ -411,15 +433,7 @@ export class Plane extends Vehicle {
     const dmg = this.damage;
     const engineFactor = clamp(dmg.modules.engine / 100, 0.15, 1);
 
-    // Military thrust runs 0.05–1.00; holding boost (Shift) pushes into the
-    // afterburner range up to 1.30, and it falls back to 1.00 when released.
-    const boost = !!controls.boost;
-    let throttle = this.throttle;
-    if (boost) throttle += dt * 1.6;
-    else if ((controls.throttleDelta || 0) !== 0) throttle += controls.throttleDelta * dt * 2.2;
-    else if (throttle > 1) throttle = Math.max(1, throttle - dt * 1.3);
-    this.throttle = clamp(throttle, 0.05, boost ? 1.3 : 1);
-    if (!boost && this.throttle > 1) this.throttle = 1;
+    this._updateThrottle(dt, controls);
 
     this.ctrlPitch = damp(this.ctrlPitch, clamp(controls.pitch || 0, -1, 1), 7, dt);
     this.ctrlRoll = damp(this.ctrlRoll, clamp(controls.roll || 0, -1, 1), 8, dt);
@@ -480,7 +494,7 @@ export class Plane extends Vehicle {
     // itself up, so the player can actually land (or intentionally fly low).
     const ground = this.game.world.heightAt(this.position.x, this.position.z);
     this.agl = this.position.y - ground;
-    const sinkRate = Math.max(0, -_forward.y * this.speed);
+    const sinkRate = Math.max(0, -_forward.y * this.speed + this.sinkRate);
     this.groundWarning = false;
     if (upY > 0.2 && this.agl < 180 && (sinkRate > 20 || this.agl < 70)) {
       this.groundWarning = this.agl < 85 || sinkRate > 55;
@@ -595,6 +609,13 @@ export class Plane extends Vehicle {
         this.speed = Math.max(0, this.speed - 18 * dt);
       }
       this.stalled = false;
+    } else if (this.engineOut) {
+      // A dead engine provides no thrust: drag bleeds airspeed while a dive
+      // converts height back into speed. The airframe can still glide.
+      const dragResponse = 1 - Math.exp(-dt * 0.32);
+      this.speed += (0 - this.speed) * dragResponse - climb * GRAVITY * dt;
+      this.speed = clamp(this.speed, 0, p.maxSpeed * 1.25);
+      this.stalled = this.aoaLimiter && this.speed < p.minSpeed * 0.82;
     } else {
       // External stores add drag: top speed and throttle response are scaled.
       const speedMul = this.loadoutEffect?.maxSpeedMul ?? 1;
@@ -607,14 +628,44 @@ export class Plane extends Vehicle {
       // With the AoA limiter off the engine is held back in high-alpha
       // manoeuvring: throttle response is halved, so a hard pull at low
       // throttle can bleed the speed down into a post-stall regime.
-      const response = 1 - Math.exp(-dt * 2.4 * accelMul * (this.aoaLimiter ? 1 : 0.45));
-      this.speed += (targetSpeed - this.speed) * response - climb * 9 * dt;
-      this.speed = clamp(this.speed, p.minSpeed * 0.5, p.maxSpeed * speedMul * 1.2);
-        this.stalled = this.aoaLimiter && this.speed < p.minSpeed * 0.82;
+      const responseRate = 2.4 * accelMul * (this.aoaLimiter ? 1 : 0.45);
+      let acceleration = (targetSpeed - this.speed) * responseRate;
+      // p.accel is the airframe's maximum powered acceleration. Without this
+      // ceiling the speed spring could supply arbitrarily large thrust at low
+      // throttle, cancelling gravity and letting the jet hang nose-up. At idle
+      // thrust is now much smaller than g·sin(climb angle), so a steep climb
+      // bleeds speed, stalls and falls. Drag/deceleration is not capped.
+      const maxThrust = p.accel * this.throttle * engineFactor * accelMul * (this.aoaLimiter ? 1 : 0.45);
+      if (acceleration > maxThrust) acceleration = maxThrust;
+      this.speed += (acceleration - climb * GRAVITY) * dt;
+      // No artificial 0.5×minSpeed floor: a steep, underpowered climb can run
+      // out of airspeed completely; gravity then takes over.
+      this.speed = clamp(this.speed, 0, p.maxSpeed * speedMul * 1.2);
+      this.stalled = this.aoaLimiter && this.speed < p.minSpeed * 0.82;
     }
     if (this.stalled) {
       // Nose drops when the wing stops flying.
       this.angular.x += dt * 0.75;
+    }
+
+    // Vertical dynamics: gravity accelerates the aircraft downwards every
+    // frame. Dynamic pressure (speed²) and intact wings produce lift which
+    // cancels it at cruise speed. Loss of speed or lift surfaces leaves a net
+    // downward acceleration, so the flight path really falls instead of the
+    // old arcade model following the nose indefinitely. Vertical drag keeps
+    // the sink speed bounded; the separate post-stall integrator owns gravity
+    // while the aircraft is departed.
+    if (!this.landed) {
+      const liftRef = p.minSpeed * 1.2;
+      const q = clamp(this.speed / liftRef, 0, 1);
+      const wingIntegrity = clamp((dmg.modules.wingLeft + dmg.modules.wingRight) / 200, 0, 1);
+      let liftFactor = q * q * wingIntegrity;
+      if (this.stalled) liftFactor *= 0.55;
+      this.sinkRate += GRAVITY * (1 - liftFactor) * dt;
+      this.sinkRate *= Math.exp(-0.55 * dt);
+      this.sinkRate = clamp(this.sinkRate, 0, 60);
+    } else {
+      this.sinkRate = 0;
     }
 
     if (this.landed) {
@@ -629,7 +680,9 @@ export class Plane extends Vehicle {
       }
     } else {
       this.position.addScaledVector(_forward, this.speed * dt);
+      this.position.y -= this.sinkRate * dt;
       this.velocity.copy(_forward).multiplyScalar(this.speed);
+      this.velocity.y -= this.sinkRate;
     }
 
     // Keep the aircraft inside the playable area with a soft automatic turn.
@@ -662,7 +715,7 @@ export class Plane extends Vehicle {
     // wing into the terrain before the centre point registers a hit.
     const clearance = clamp((this.def.plane.length || 10) * 0.14, 1.2, 3.2);
     const groundNow = this.game.world.heightAt(this.position.x, this.position.z);
-    const sink = Math.max(0, -_forward.y * this.speed);
+    const sink = Math.max(0, -_forward.y * this.speed + this.sinkRate);
 
     if (this.landed) {
       this.position.y = groundNow + clearance;
@@ -712,9 +765,11 @@ export class Plane extends Vehicle {
     if (this.position.y > 650) this.position.y = 650;
 
     // Propeller.
-    if (this.refs?.propGroup) {
+    if (this.refs?.propGroup && !this.engineOut) {
       this.refs.propGroup.rotation.z += (12 + this.speed * 0.25) * dt * 3;
       if (this.refs.blur) this.refs.blur.material.opacity = 0.04 + this.throttle * 0.05;
+    } else if (this.refs?.blur) {
+      this.refs.blur.material.opacity = 0;
     }
 
     // G-load approximation for the HUD / audio.
@@ -741,7 +796,9 @@ export class Plane extends Vehicle {
     }
     if (controls.fireMissile) this.fireMissile();
 
-    if (this.refs?.afterburners) {
+    if (this.refs?.afterburners && this.engineOut) {
+      for (const ab of this.refs.afterburners) (ab.group || ab).visible = false;
+    } else if (this.refs?.afterburners) {
       // heat = military range, boost = the extra Shift band above 100%.
       const heat = clamp((this.throttle - 0.1) / 0.9, 0, 1);
       const boost = clamp((this.throttle - 1) / 0.3, 0, 1);
@@ -873,6 +930,7 @@ export class Plane extends Vehicle {
     this.psRoll = this.bankAngle;
     this.psVel.copy(f).multiplyScalar(this.speed);
     this.stalled = true;
+    this.sinkRate = 0;
     if (this.isPlayer) {
       this.game.hud.message("失速 · 气流分离", "A/D 落叶飘 · 推杆对准气流并加速才能改出", "warn", 2400);
     }
@@ -880,11 +938,13 @@ export class Plane extends Vehicle {
 
   _exitPostStall(reason = "") {
     if (!this.postStall) return;
+    const fallingSpeed = Math.max(0, -this.psVel.y);
     this.postStall = false;
     const f = this.forward(new THREE.Vector3());
     const p = this.def.plane;
     this.speed = Math.max(this.speed, p.minSpeed * 0.85);
     this.velocity.copy(f).multiplyScalar(this.speed);
+    this.sinkRate = clamp(fallingSpeed, 0, 60);
     this.stalled = false;
     this.alpha = 0;
     this.attackAngle = 0;
@@ -904,13 +964,7 @@ export class Plane extends Vehicle {
     const p = this.def.plane;
     this.psTime += dt;
 
-    const boost = !!controls.boost;
-    let throttle = this.throttle;
-    if (boost) throttle += dt * 1.6;
-    else if ((controls.throttleDelta || 0) !== 0) throttle += controls.throttleDelta * dt * 2.2;
-    else if (throttle > 1) throttle = Math.max(1, throttle - dt * 1.3);
-    this.throttle = clamp(throttle, 0.05, boost ? 1.3 : 1);
-    if (!boost && this.throttle > 1) this.throttle = 1;
+    this._updateThrottle(dt, controls);
 
     const rollInput = clamp(controls.roll || 0, -1, 1);
     this.psRollInput = damp(this.psRollInput, rollInput, 6, dt);
@@ -955,9 +1009,9 @@ export class Plane extends Vehicle {
     this.object.quaternion.setFromRotationMatrix(this._psM4);
 
     // Ballistic motion: gravity + drag + a little engine thrust.
-    this.psVel.y -= 9.81 * dt;
+    this.psVel.y -= GRAVITY * dt;
     this.psVel.multiplyScalar(Math.exp(-0.24 * dt));
-    if (this.throttle > 0.05) this.psVel.addScaledVector(f, this.throttle * 16.0 * dt);
+    if (!this.engineOut && this.throttle > 0.05) this.psVel.addScaledVector(f, this.throttle * 16.0 * dt);
     this.position.addScaledVector(this.psVel, dt);
     this.velocity.copy(this.psVel);
     this.speed = this.psVel.length();
@@ -1083,6 +1137,14 @@ export class Plane extends Vehicle {
       this.damage.modules[key === "wingLeft" ? "wingLeft" : "wingRight"] = 0;
     } else {
       this.damage.modules.rudder = 0;
+      // The tail carries the engines/exhausts: losing it kills thrust at once.
+      // Keep the wings flying as a glider, but no throttle or afterburner can
+      // be used again for this airframe.
+      this.engineOut = true;
+      this.throttle = 0;
+      this.damage.modules.engine = 0;
+      for (const ab of this.refs?.afterburners || []) (ab.group || ab).visible = false;
+      if (this.refs?.blur) this.refs.blur.material.opacity = 0;
     }
 
     const out = new THREE.Vector3(key === "wingLeft" ? -1 : key === "wingRight" ? 1 : 0, key === "tail" ? -0.15 : 0.12, key === "tail" ? -0.7 : -0.25);
@@ -1103,8 +1165,8 @@ export class Plane extends Vehicle {
     this.game.effects.breakSmoke(stumpWorld, 1.5);
     this.game.effects.fire(stumpWorld, 1.6);
     if (this.isPlayer) {
-      this.game.hud.message(key === "tail" ? "尾翼断裂" : "机翼断裂",
-        key === "tail" ? "残片坠落 · 落地二次爆炸" : "残片坠落 · 落地二次爆炸", "warn", 1800);
+      this.game.hud.message(key === "tail" ? "尾段断裂 · 发动机熄火" : "机翼断裂",
+        key === "tail" ? "推力丧失 · 保持滑翔或迫降" : "残片坠落 · 落地二次爆炸", "warn", 2200);
     }
     return true;
   }
@@ -1205,7 +1267,10 @@ export class Plane extends Vehicle {
       c.y = (noseHit ? noseGround : ground) + 1.2;
       this.game.effects.explosion(c, 2.5, true);
       this.game.audio.explosion(this.isPlayer ? 0.8 : 0.55);
-      this.game.applyBlast(c, 38, 480, this.lastAttacker);
+      // The crashing aircraft owns this explosion, not whoever shot it down.
+      // Passing lastAttacker here made a hit plane damage its own team while its
+      // enemies took nothing (applyBlast skips the owner's team).
+      this.game.applyBlast(c, 38, 480, this);
       this.game.effects._shake = Math.max(this.game.effects._shake || 0, 1.2);
     }
     // Smoke & flame now come from the severed cross-sections recorded in

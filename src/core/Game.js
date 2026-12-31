@@ -1309,7 +1309,7 @@ export class Game {
         this._destroyAA(aa, owner);
       }
     }
-    if (owner?.isPlayer) {
+    if (owner?.isPlayer && owner.alive) {
       this.hud.showHitmarker(true);
       this.hud.showHitMessage("爆炸命中", "对地打击", "pen");
       this.stats.score += 30;
