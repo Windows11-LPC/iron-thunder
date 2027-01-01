@@ -17,6 +17,13 @@ const _guideAxis = new THREE.Vector3();
 const _unitZ = new THREE.Vector3(0, 0, 1);
 const _worldUp = new THREE.Vector3(0, 1, 0);
 const GRAVITY = 9.81;
+// Measured from the J-20 animation tree in the supplied j20.grp:
+// j20_rot_1..4 open the outer leaves +/-145 deg with j20_main_phase;
+// j20_rot_21/22 fold the inner leaves +/-113 deg from phase 0.4..1.0.
+const J20_BAY_OUTER_RAD = THREE.MathUtils.degToRad(145);
+const J20_BAY_INNER_RAD = THREE.MathUtils.degToRad(113);
+const J20_BAY_PHASE_RATE = 1.2;
+const J20_SIDE_BAY_RAD = THREE.MathUtils.degToRad(115);
 
 export class Plane extends Vehicle {
   constructor(game, def, team, options = {}) {
@@ -83,6 +90,7 @@ export class Plane extends Vehicle {
     this.cs = { pitch: 0, roll: 0, yaw: 0 };
     this.bayTimer = 0;
     this.bayAngle = 0;
+    this.bayPhase = 0;
     this.sideBayTimerL = 0;
     this.sideBayTimerR = 0;
     this.sideBayAngleL = 0;
@@ -896,10 +904,16 @@ export class Plane extends Vehicle {
       // Double-folding main bay: the outer leaf swings down from the belly
       // hinge and the inner leaf folds back around the split line (both sides).
       this.bayTimer = Math.max(0, (this.bayTimer || 0) - dt);
-      const target = this.bayTimer > 0 ? 1.82 : 0;
-      this.bayAngle += (target - this.bayAngle) * (1 - Math.exp(-dt * 9));
-      const a = this.bayAngle;
-      const b = a * 1.35;
+      // Reference rig: j20_main_phase advances towards p_bomb_hatch at a
+      // clamped 1.2 per second. The outer doors follow the phase directly;
+      // the inner leaves stay straight until 0.4, then fold for the last 0.6.
+      const target = this.bayTimer > 0 ? 1 : 0;
+      const step = J20_BAY_PHASE_RATE * dt;
+      this.bayPhase = clamp((this.bayPhase || 0) + clamp(target - (this.bayPhase || 0), -step, step), 0, 1);
+      const p = this.bayPhase;
+      const a = p * J20_BAY_OUTER_RAD;
+      const b = clamp((p - 0.4) / 0.6, 0, 1) * J20_BAY_INNER_RAD;
+      this.bayAngle = a;
       if (doors.leftOuter) doors.leftOuter.rotation.z = -a;
       if (doors.rightOuter) doors.rightOuter.rotation.z = a;
       // inner leaf folds the OPPOSITE way back against the outer leaf (bi-fold).
@@ -918,8 +932,8 @@ export class Plane extends Vehicle {
       }
       this.sideBayTimerL = Math.max(0, (this.sideBayTimerL || 0) - dt);
       this.sideBayTimerR = Math.max(0, (this.sideBayTimerR || 0) - dt);
-      const tl = this.sideBayTimerL > 0 ? 1.55 : 0;
-      const tr = this.sideBayTimerR > 0 ? 1.55 : 0;
+      const tl = this.sideBayTimerL > 0 ? J20_SIDE_BAY_RAD : 0;
+      const tr = this.sideBayTimerR > 0 ? J20_SIDE_BAY_RAD : 0;
       this.sideBayAngleL += (tl - (this.sideBayAngleL || 0)) * (1 - Math.exp(-dt * 9));
       this.sideBayAngleR += (tr - (this.sideBayAngleR || 0)) * (1 - Math.exp(-dt * 9));
       if (sideDoors.left) sideDoors.left.rotation.z = -this.sideBayAngleL;
