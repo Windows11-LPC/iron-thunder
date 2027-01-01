@@ -657,6 +657,9 @@ kbd {
   position: absolute; inset: 0; display: grid; place-items: center;
   background: rgba(4,6,4,.63); backdrop-filter: blur(9px); pointer-events: auto; z-index: 20;
 }
+/* Pausing while the respawn countdown is visible must put the pause menu on
+   top of the death card (both normally share .overlay's stacking layer). */
+#pause-overlay { z-index: 75; }
 .help-card, .modal, .death-card, .result-card {
   position: relative; width: min(680px, 90vw); padding: 30px;
   background: linear-gradient(180deg, rgba(18,23,17,.97), rgba(9,12,9,.98));

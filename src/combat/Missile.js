@@ -202,6 +202,13 @@ export class Missile {
       if (this.age >= this.releaseDelay) {
         this.ignited = true;
         this.glow.visible = true;
+        // Unguided launch: the kick/gravity moved the coasting body slightly
+        // below the boresight. Point motor thrust straight down the nose on
+        // ignition so a lockless shot flies directly forward.
+        if (!this.target?.alive) {
+          const forwardSpeed = Math.max(110, this.velocity.length());
+          this.velocity.copy(this.releaseForward).multiplyScalar(forwardSpeed);
+        }
         this.speed = Math.max(110, this.velocity.length());
         // Motor ignition: white launch smoke volumes spill around the rail /
         // tube exit and linger after the missile leaves.

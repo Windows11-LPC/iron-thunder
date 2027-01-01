@@ -176,7 +176,7 @@ export class Plane extends Vehicle {
   toggleMissileUnlock() {
     this.missileUnlocked = !this.missileUnlocked;
     if (this.isPlayer) {
-      if (this.missileUnlocked) this.game.hud.message("导弹已解锁", "Ctrl+X 发射", "info", 1400);
+      if (this.missileUnlocked) this.game.hud.message("导弹已解锁", "Ctrl+X 发射 · 无锁定可直线发射", "info", 1600);
       else this.game.hud.message("导弹已上锁", "Ctrl+Alt 解锁后才能发射", "warn", 1400);
       this.game.audio?.ui?.();
     }
@@ -221,14 +221,14 @@ export class Plane extends Vehicle {
       this.game.hud.message("导弹已上锁", "按 Ctrl+Alt 解锁导弹", "warn", 1400);
       return false;
     }
-    if (!this.lockTarget || !this.lockTarget.alive) {
-      this.game.hud.message("没有锁定目标", "将敌机置于准星前方再按 Ctrl+X", "warn", 1400);
-      return false;
-    }
     if (this.missileCooldown > 0) return false;
     if (this.missileCount <= 0) return false;
     const id = this.selectedMissile;
     const missileDef = MISSILES[id];
+    // A lock is optional. With a live target the round guides after ignition;
+    // without one it is a dumb launch along the nose.
+    const launchTarget = this.lockTarget?.alive ? this.lockTarget : null;
+    const launchTargetName = launchTarget ? `锁定：${launchTarget.name}` : "无锁定 · 直线飞行";
     // Prefer an external pylon for this type: it visibly drops from its rail
     // first, then the internal bay rounds follow.
     let station = this.stations.find(s => s.type === id && s.count > 0 && s.kind === "external");
@@ -304,10 +304,10 @@ export class Plane extends Vehicle {
       // first. Ammo/cooldown are reserved now; update() releases the round.
       this.pendingMainLaunch = {
         missileDef,
-        target: this.lockTarget,
+        target: launchTarget,
         stationIndex: station.index,
         visual: mainMounted,
-        targetName: this.lockTarget.name
+        targetName: launchTargetName
       };
       this.bayTimer = Math.max(this.bayTimer || 0, 1.4);
       this.game.hud.message("主弹舱开启", `${missileDef.name} · 舱门全开后脱离`, "info", 1500);
@@ -317,7 +317,7 @@ export class Plane extends Vehicle {
       }
       return true;
     }
-    this.game.spawnMissile(this, this.lockTarget, missileDef, origin, {
+    this.game.spawnMissile(this, launchTarget, missileDef, origin, {
       release: true,
       external,
       station: station.index,
@@ -335,7 +335,7 @@ export class Plane extends Vehicle {
     }
     this.game.audio.shot(40, 0.8);
     const where = external ? `${this.def.hardpoints[station.index]?.label || "外挂"} · 脱离发射架` : "内舱发射";
-    this.game.hud.message(`发射 ${missileDef.name}`, `${where} · 锁定：${this.lockTarget.name}`, "kill", 1600);
+    this.game.hud.message(`发射 ${missileDef.name}`, `${where} · ${launchTargetName}`, "kill", 1600);
     if (this.missileLoadout[id] <= 0) {
       const next = MISSILE_ORDER.find(k => this.missileLoadout[k] > 0);
       if (next) this.selectedMissile = next;
@@ -398,7 +398,7 @@ export class Plane extends Vehicle {
     });
     this.game.audio.shot(40, 0.8);
     this.game.hud.message(`发射 ${pending.missileDef.name}`,
-      `主弹舱 · 脱离后点火 · 锁定：${pending.targetName}`, "kill", 1600);
+      `主弹舱 · 脱离后点火 · ${pending.targetName}`, "kill", 1600);
     return true;
   }
 

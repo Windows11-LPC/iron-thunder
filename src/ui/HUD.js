@@ -304,8 +304,8 @@ export class HUD {
         lock.classList.toggle("locked", armed);
       } else {
         lock.textContent = armed
-          ? "搜索目标 · Ctrl+X 发射"
-          : "搜索目标 · Ctrl+Alt 解锁导弹";
+          ? "无锁定 · Ctrl+X 直线发射"
+          : "无锁定 · Ctrl+Alt 解锁后发射";
         lock.classList.remove("locked");
       }
       // Low-observable airframes: external stores visibly degrade the stealth
