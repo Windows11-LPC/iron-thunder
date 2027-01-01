@@ -30,6 +30,28 @@ let lastVehicleId = null;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+const CORE_MODEL_TIMEOUT_MS = 12000;
+const WT_MODEL_IDS = ["bf109f4", "p51d", "su35", "t34-85", "tiger-h1", "q5", "nuke"];
+
+// Static hosting (GitHub Pages / a Toy CDN) may be much slower than localhost.
+// Never hold the whole match behind an optional multi-megabyte GLB: let the
+// loader keep running, enter with the procedural fallback on timeout, and use
+// the detailed template on a later spawn if it arrives.
+async function waitForModel(promise, label, ms = CORE_MODEL_TIMEOUT_MS) {
+  let timer;
+  try {
+    await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), ms); })
+    ]);
+    return true;
+  } catch (err) {
+    console.warn(`[IRON THUNDER] ${label} ${err?.message === "timeout" ? `exceeded ${ms} ms` : "unavailable"}; using fallback:`, err);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const TIPS = [
   "提示：炮塔侧面装甲通常是最薄弱的部位。",
@@ -122,50 +144,26 @@ async function startBattle(vehicleId, loadout) {
   if (chosen) def.__selectedLoadout = chosen;
   else delete def.__selectedLoadout;
   try {
+    setProgress(90, "载入当前载具模型…");
+    const coreLoads = [];
     if (def.id === "ztz99a") {
-      setProgress(93, "载入 ZTZ-99A 车体与炮塔…");
-      try {
-        await preloadZTZ99A();
-      } catch (err) {
-        console.warn("[IRON THUNDER] ZTZ-99A GLB unavailable, using procedural fallback:", err);
-      }
-    }
-    for (const id of ["bf109f4", "p51d", "su35", "t34-85", "tiger-h1", "q5", "nuke"]) {
-      setProgress(90, "载入战机模型…");
-      try {
-        await preloadWTModel(id);
-      } catch (err) {
-        // T-34 GLB may not be downloaded yet; procedural fallback is fine.
-      }
+      coreLoads.push([preloadZTZ99A(), "ZTZ-99A GLB"]);
     }
     if (def.id === "hq19" && isModelEnabled("hq19")) {
-      setProgress(93, "载入 HQ-19 防空车模型…");
-      try {
-        await preloadHQ19();
-      } catch (err) {
-        console.warn("[IRON THUNDER] HQ-19 GLB unavailable, using procedural fallback:", err);
-      }
+      coreLoads.push([preloadHQ19(), "HQ-19 GLB"]);
     }
     if (def.id === "j20" && isModelEnabled("j20")) {
-      setProgress(93, "载入 J-20 与导弹模型…");
-      try {
-        await Promise.allSettled([preloadJ20(), preloadMissile()]);
-      } catch (err) {
-        console.warn("[IRON THUNDER] J-20 GLB unavailable, using procedural fallback:", err);
-      }
+      coreLoads.push([preloadJ20(), "J-20 GLB"], [preloadMissile(), "missile GLB"]);
     }
     if (def.id === "j16" && isModelEnabled("j16")) {
-      setProgress(93, "载入 J-16 与导弹模型…");
-      try {
-        const results = await Promise.allSettled([preloadJ16(), preloadMissile()]);
-        for (const result of results) {
-          if (result.status === "rejected") {
-            console.warn("[IRON THUNDER] J-16 / missile GLB unavailable, using procedural fallback:", result.reason);
-          }
-        }
-      } catch (err) {
-        console.warn("[IRON THUNDER] J-16 / missile GLB unavailable, using procedural fallback:", err);
-      }
+      coreLoads.push([preloadJ16(), "J-16 GLB"], [preloadMissile(), "missile GLB"]);
+    }
+    if (WT_MODEL_IDS.includes(def.id) && isModelEnabled(def.id)) {
+      coreLoads.push([preloadWTModel(def.id), `${def.id} GLB`]);
+    }
+    if (coreLoads.length) {
+      setProgress(93, "载入当前载具模型…");
+      await Promise.allSettled(coreLoads.map(([promise, label]) => waitForModel(promise, label)));
     }
     await nextFrame();
     game = new Game({
@@ -181,6 +179,13 @@ async function startBattle(vehicleId, loadout) {
     await sleep(280);
     loadingOverlay.classList.add("hidden");
     starting = false;
+    // Optional bot/vehicle GLBs warm up only after the player is in the match.
+    // They are staggered so the active aircraft/missile download is not starved.
+    const active = WT_MODEL_IDS.includes(def.id) ? def.id : null;
+    WT_MODEL_IDS.forEach((id, i) => {
+      if (id === active || !isModelEnabled(id)) return;
+      setTimeout(() => preloadWTModel(id).catch(() => {}), 1800 + i * 500);
+    });
   } catch (err) {
     console.error("[IRON THUNDER] battle initialization failed:", err);
     showFatal(`${err?.name || "Error"}: ${err?.message || err}\n\n请刷新页面重试；如果重复出现，请把这段信息发给我。`);
@@ -217,11 +222,8 @@ const hangar = new Hangar({
 requestAnimationFrame(() => {
   hangar.start();
   document.body.classList.add("ready");
-  if (isModelEnabled("j16")) preloadJ16().catch(err => console.warn("[IRON THUNDER] J-16 model unavailable, using procedural fallback:", err));
-  preloadZTZ99A().catch(err => console.warn("[IRON THUNDER] ZTZ-99A model unavailable, using procedural fallback:", err));
-  if (isModelEnabled("j20")) preloadJ20().catch(err => console.warn("[IRON THUNDER] J-20 model unavailable, using procedural fallback:", err));
-  if (isModelEnabled("hq19")) preloadHQ19().catch(err => console.warn("[IRON THUNDER] HQ-19 model unavailable, using procedural fallback:", err));
-  preloadMissile().catch(err => console.warn("[IRON THUNDER] missile model unavailable, using procedural fallback:", err));
+  // No eager multi-megabyte downloads in the hangar: the selected vehicle is
+  // loaded on deploy with a deadline, otherwise a slow CDN starves the match.
 });
 
 window.addEventListener("keydown", (e) => {
