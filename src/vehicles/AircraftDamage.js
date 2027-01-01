@@ -80,6 +80,25 @@ export function splitAircraftParts(plane) {
   for (const s of plane.stations || []) {
     if (s.view?.group) skipRoots.add(s.view.group);
   }
+  // Rigged control surfaces and bay interiors have their own hinge groups.
+  // Keep them whole (rather than clipping them into static skin geometry) and
+  // move each hinge with the airframe section it belongs to below.
+  const controlOwners = {
+    canardL: "wingLeft", flaperonL: "wingLeft",
+    canardR: "wingRight", flaperonR: "wingRight",
+    finL: "tail", finR: "tail",
+    bayLout: "fuselage", bayLin: "fuselage", bayRin: "fuselage", bayRout: "fuselage",
+    sideL: "fuselage", sideR: "fuselage"
+  };
+  const riggedControls = [];
+  if (refs.controls) for (const key of Object.keys(controlOwners)) {
+    const node = refs.controls[key];
+    if (!node) continue;
+    skipRoots.add(node);
+    riggedControls.push([node, controlOwners[key]]);
+  }
+  const bayCavity = model.getObjectByName("j20-bay-cavity");
+  if (bayCavity) skipRoots.add(bayCavity);
   const skipped = new Set();
   for (const root of skipRoots) root.traverse(o => skipped.add(o));
 
@@ -550,6 +569,13 @@ export function splitAircraftParts(plane) {
   for (const key of Object.keys(parts)) {
     if (!parts[key].children.length) { parts[key] = null; continue; }
     model.add(parts[key]);
+  }
+  model.updateMatrixWorld(true);
+  for (const [node, owner] of riggedControls) {
+    if (parts[owner] && node.parent !== parts[owner]) parts[owner].attach(node);
+  }
+  if (bayCavity && parts.fuselage && bayCavity.parent !== parts.fuselage) {
+    parts.fuselage.attach(bayCavity);
   }
   plane.airframeParts = parts;
   plane.airframeCutStats = { diagonal, caps: capCounts, meshes: meshIndex, fallbackSections };

@@ -68,6 +68,14 @@ function prepare(scene) {
   // Shared afterburner rig (blue plumes) on the measured J-20 nozzle lips.
   installAfterburners(root, NOZZLES, { blue: true });
 
+  // Split the welded Sketchfab hull into the animated control surfaces and
+  // bi-fold weapons-bay doors.  This must run before the template is cloned:
+  // without it the model still renders, but every door/control stays part of
+  // the static hull and no bay can ever open.
+  try { installJ20Controls(root); } catch (err) {
+    console.warn("[IRON THUNDER] J-20 control surfaces unavailable:", err);
+  }
+
   return root;
 }
 

@@ -255,6 +255,17 @@ export class Plane extends Vehicle {
       if (label.includes("侧")) {
         if (station.mount && station.mount.x < 0) this.sideBayTimerL = 1.4;
         else this.sideBayTimerR = 1.4;
+      } else {
+        // Launch from the first racked round and remove it so later shots do
+        // not leave a visible ghost missile inside the open main bay.
+        const bay = this.model.getObjectByName("j20-bay-missiles");
+        if (bay) for (const m of bay.children) {
+          if (m.userData.bayFired) continue;
+          m.getWorldPosition(origin);
+          m.visible = false;
+          m.userData.bayFired = true;
+          break;
+        }
       }
     }
     this.game.spawnMissile(this, this.lockTarget, missileDef, origin, {
@@ -331,6 +342,15 @@ export class Plane extends Vehicle {
     this._attachStores();
     if (this.refs?.missiles?.length) {
       for (const m of this.refs.missiles) m.visible = true;
+    }
+    for (const name of ["j20-bay-missiles", "j20-sidebay-missiles"]) {
+      const bay = this.model.getObjectByName(name);
+      if (!bay) continue;
+      for (const m of bay.children) {
+        m.visible = true;
+        delete m.userData.bayFired;
+        delete m.userData.sideBayFired;
+      }
     }
     this.missileVisualIndex = 0;
     this.selectedMissile = MISSILE_ORDER.find(k => (this.missileLoadout[k] || 0) > 0) || null;
