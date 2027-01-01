@@ -16,7 +16,14 @@ const _guideAim = new THREE.Vector3();
 const _guideAxis = new THREE.Vector3();
 const _unitZ = new THREE.Vector3(0, 0, 1);
 const _worldUp = new THREE.Vector3(0, 1, 0);
-const GRAVITY = 9.81;
+const _flightTarget = new THREE.Vector3();
+// Heavier arcade gravity: level lift still trims it out, but low-speed stalls,
+// lost wings and steep climbs now lose height decisively.
+const GRAVITY = 20;
+// Flight-path momentum: the nose can rotate quickly, while the velocity vector
+// catches up through lift/thrust over roughly half a second.
+const FLIGHT_INERTIA_RESPONSE = 2.2;
+const WRECK_GRAVITY = 34;
 // Measured from the J-20 animation tree in the supplied j20.grp:
 // j20_rot_1..4 open the outer leaves +/-145 deg with j20_main_phase;
 // j20_rot_21/22 fold the inner leaves +/-113 deg from phase 0.4..1.0.
@@ -41,6 +48,7 @@ export class Plane extends Vehicle {
     // World-downward velocity not already supplied by the nose direction (m/s).
     // Gravity accelerates it; aerodynamic lift and vertical drag oppose it.
     this.sinkRate = 0;
+    this._flightInertiaReady = false;
     this.engineOut = false;
     this.throttle = def.plane.throttle;
     this.angular = new THREE.Vector3();
@@ -784,11 +792,24 @@ export class Plane extends Vehicle {
       } else {
         this.velocity.set(0, 0, 0);
       }
+      this._flightInertiaReady = true;
     } else {
-      this.position.addScaledVector(_forward, this.speed * dt);
-      this.position.y -= this.sinkRate * dt;
-      this.velocity.copy(_forward).multiplyScalar(this.speed);
-      this.velocity.y -= this.sinkRate;
+      // Inertial flight path. The guided nose / stick still sets where the
+      // aircraft wants to go, but velocity keeps its previous momentum and
+      // bends toward that vector instead of snapping there in one frame.
+      _flightTarget.copy(_forward).multiplyScalar(this.speed);
+      _flightTarget.y -= this.sinkRate;
+      if (!this._flightInertiaReady) {
+        this.velocity.copy(_flightTarget);
+        this._flightInertiaReady = true;
+      } else {
+        const response = 1 - Math.exp(-dt * FLIGHT_INERTIA_RESPONSE);
+        this.velocity.lerp(_flightTarget, response);
+        const targetLen = _flightTarget.length();
+        const len = this.velocity.length();
+        if (len > 1e-6) this.velocity.multiplyScalar(targetLen / len);
+      }
+      this.position.addScaledVector(this.velocity, dt);
     }
 
     // Keep the aircraft inside the playable area with a soft automatic turn.
@@ -844,6 +865,9 @@ export class Plane extends Vehicle {
       const liftoffSpeed = p.minSpeed * 0.85;
       if (wantRotate && this.time - (this.landedAt || 0) > 0.8 && this.pitchAngle > 0.12 && this.speed > liftoffSpeed) {
         this.landed = false;
+        // At rotation the wing starts carrying the aircraft: seed the path
+        // with the climb vector instead of the old horizontal taxi velocity.
+        this._flightInertiaReady = false;
         if (this.isPlayer) this.game.hud.message("起飞", "已离开跑道", "info", 1200);
       }
     } else if (this.position.y < groundNow + clearance) {
@@ -1040,7 +1064,9 @@ export class Plane extends Vehicle {
     this.psPitch = Math.asin(clamp(f.y, -1, 1));
     this.psYaw = Math.atan2(f.x, f.z);
     this.psRoll = this.bankAngle;
-    this.psVel.copy(f).multiplyScalar(this.speed);
+    if (this.velocity.lengthSq() > 1) this.psVel.copy(this.velocity);
+    else this.psVel.copy(f).multiplyScalar(this.speed);
+    this.speed = this.psVel.length();
     this.stalled = true;
     this.sinkRate = 0;
     if (this.isPlayer) {
@@ -1050,13 +1076,14 @@ export class Plane extends Vehicle {
 
   _exitPostStall(reason = "") {
     if (!this.postStall) return;
-    const fallingSpeed = Math.max(0, -this.psVel.y);
     this.postStall = false;
-    const f = this.forward(new THREE.Vector3());
     const p = this.def.plane;
-    this.speed = Math.max(this.speed, p.minSpeed * 0.85);
-    this.velocity.copy(f).multiplyScalar(this.speed);
-    this.sinkRate = clamp(fallingSpeed, 0, 60);
+    const currentSpeed = Math.max(this.psVel.length(), p.minSpeed * 0.85);
+    this.speed = currentSpeed;
+    this.velocity.copy(this.psVel).multiplyScalar(currentSpeed / Math.max(this.psVel.length(), 1e-4));
+    // Keep the actual falling velocity vector as momentum; normal-flight
+    // inertia will curve it back toward the nose after flow reattaches.
+    this.sinkRate = 0;
     this.stalled = false;
     this.alpha = 0;
     this.attackAngle = 0;
@@ -1261,7 +1288,8 @@ export class Plane extends Vehicle {
 
     const out = new THREE.Vector3(key === "wingLeft" ? -1 : key === "wingRight" ? 1 : 0, key === "tail" ? -0.15 : 0.12, key === "tail" ? -0.7 : -0.25);
     out.applyQuaternion(this.object.quaternion).normalize();
-    const vel = this.velocity.clone()
+    const baseVelocity = this.alive ? this.velocity : this.crashVel;
+    const vel = baseVelocity.clone()
       .addScaledVector(out, key === "tail" ? 19 : 26)
       .add(new THREE.Vector3(randomRange(-2, 2), randomRange(0, 3), randomRange(-2, 2)));
     // The break point burns.  Do NOT use the part's origin (it sits at the
@@ -1357,7 +1385,7 @@ export class Plane extends Vehicle {
   _updateCrash(dt) {
     if (this.crashImpactDone) return;
     this.crashTimer += dt;
-    this.crashVel.y -= 22 * dt;
+    this.crashVel.y -= WRECK_GRAVITY * dt;
     this.position.addScaledVector(this.crashVel, dt);
     this.object.rotation.x += this.crashSpin.x * dt;
     this.object.rotation.y += this.crashSpin.y * dt;

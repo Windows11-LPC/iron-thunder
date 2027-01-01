@@ -1699,7 +1699,9 @@ export class Game {
       const d = g.userData.debris;
       if (!d) { this.aircraftDebris.splice(i, 1); continue; }
       d.life += dt;
-      d.vel.y -= 28 * dt;
+      // Heavier airframe chunks: keep their inherited forward momentum, but
+      // accelerate downward decisively instead of hanging under the explosion.
+      d.vel.y -= 36 * dt;
       d.vel.multiplyScalar(Math.exp(-0.08 * dt));
       g.position.addScaledVector(d.vel, dt);
       g.rotateX(d.spin.x * dt);
