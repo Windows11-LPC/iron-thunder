@@ -30,7 +30,7 @@ let lastVehicleId = null;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
-const CORE_MODEL_TIMEOUT_MS = 12000;
+const CORE_MODEL_TIMEOUT_MS = 25000;
 const WT_MODEL_IDS = ["bf109f4", "p51d", "su35", "t34-85", "tiger-h1", "q5", "nuke"];
 
 // Static hosting (GitHub Pages / a Toy CDN) may be much slower than localhost.

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "../../vendor/addons/loaders/GLTFLoader.js";
+import { assetUrl } from "../core/AssetUrl.js";
 
 /*
  * Sky Flash missile by Lame3D models (Sketchfab), CC-BY-4.0.
@@ -10,7 +11,7 @@ import { GLTFLoader } from "../../vendor/addons/loaders/GLTFLoader.js";
  * slim it to missile proportions, and use its diffuse texture directly.
  */
 
-const MISSILE_URL = new URL("../../assets/missle.glb", import.meta.url).href;
+const MISSILE_URL = assetUrl("../../assets/missle.glb", import.meta.url);
 const MISSILE_LENGTH = 3.6;
 
 let template = null;

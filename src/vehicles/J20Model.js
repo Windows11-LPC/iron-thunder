@@ -5,6 +5,7 @@ import { installAfterburners } from "./JetFlame.js";
 import { installJ20Controls } from "./J20Controls.js";
 import { buildStoreMissile } from "./Stores.js";
 import { hasMissileModel, preloadMissile } from "../combat/MissileModel.js";
+import { assetUrl } from "../core/AssetUrl.js";
 
 /*
  * Chengdu J-20 by 42manako (Sketchfab), CC BY-NC 4.0.
@@ -14,7 +15,7 @@ import { hasMissileModel, preloadMissile } from "../combat/MissileModel.js";
  * only needs uniform scaling and centring — no axis rotation.
  */
 
-const J20_URL = new URL("../../assets/J20.glb", import.meta.url).href;
+const J20_URL = assetUrl("../../assets/J20.glb", import.meta.url);
 const J20_LENGTH = 20.3;
 
 // Measured from the mesh: nozzle lips at z = -2.12 (≈ -10.1 m after scaling),

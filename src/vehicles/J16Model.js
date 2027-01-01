@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "../../vendor/addons/loaders/GLTFLoader.js";
 import { isModelEnabled } from "../core/ModelSettings.js";
 import { installAfterburners } from "./JetFlame.js";
+import { assetUrl } from "../core/AssetUrl.js";
 
 /*
  * Shenyang J-16 "Hidden Dragon" by andertan (Sketchfab), CC-BY-4.0.
@@ -12,7 +13,7 @@ import { installAfterburners } from "./JetFlame.js";
  * data, rotate +X to the game's +Z forward axis, and centre it on the origin.
  */
 
-const J16_URL = new URL("../../assets/J-16.glb", import.meta.url).href;
+const J16_URL = assetUrl("../../assets/J-16.glb", import.meta.url);
 const J16_LENGTH = 21.9;
 
 // Nozzle centres measured from the two engine-pod mesh islands of J-16.glb

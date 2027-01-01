@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "../../vendor/addons/loaders/GLTFLoader.js";
+import { assetUrl } from "../core/AssetUrl.js";
 import { isModelEnabled } from "../core/ModelSettings.js";
 
 /*
@@ -11,7 +12,7 @@ import { isModelEnabled } from "../core/ModelSettings.js";
  * centre it; the SAM carrier keeps its procedural turret pivot for aiming.
  */
 
-const HQ19_URL = new URL("../../assets/HQ19.glb", import.meta.url).href;
+const HQ19_URL = assetUrl("../../assets/HQ19.glb", import.meta.url);
 const HQ19_LENGTH = 11.0;
 
 let template = null;

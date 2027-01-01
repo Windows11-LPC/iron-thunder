@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "../../vendor/addons/loaders/GLTFLoader.js";
 import { isModelEnabled } from "../core/ModelSettings.js";
+import { assetUrl } from "../core/AssetUrl.js";
 
 /*
  * War-Thunder-style GLB imports (Sketchfab).  Each model is measured at load
@@ -219,7 +220,9 @@ export function preloadWTModel(id) {
   if (templates[id]) return Promise.resolve(templates[id]);
   if (failed[id]) return Promise.reject(failed[id]);
   if (pending[id]) return pending[id];
-  const url = new URL(`../../assets/wt/${def.file}`, import.meta.url).href;
+  const url = assetUrl(`../../assets/wt/${def.file}`, import.meta.url, {
+    cdn: !["su35.glb", "t34.glb", "tiger.glb"].includes(def.file)
+  });
   pending[id] = new Promise((resolve, reject) => {
     new GLTFLoader().load(
       url,
