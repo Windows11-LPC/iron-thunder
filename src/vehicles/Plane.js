@@ -24,6 +24,10 @@ const J20_BAY_OUTER_RAD = THREE.MathUtils.degToRad(145);
 const J20_BAY_INNER_RAD = THREE.MathUtils.degToRad(113);
 const J20_BAY_PHASE_RATE = 1.2;
 const J20_SIDE_BAY_RAD = THREE.MathUtils.degToRad(115);
+// Main-bay stores are kicked out of the belly during the unpowered release
+// window. Aircraft-local -Y points away from the ventral bay; the impulse and
+// this acceleration are expressed in the aircraft's own (model) frame.
+const J20_MAIN_EJECT_ACCEL = 12;
 
 export class Plane extends Vehicle {
   constructor(game, def, team, options = {}) {
@@ -91,6 +95,7 @@ export class Plane extends Vehicle {
     this.bayTimer = 0;
     this.bayAngle = 0;
     this.bayPhase = 0;
+    this.pendingMainLaunch = null;
     this.sideBayTimerL = 0;
     this.sideBayTimerR = 0;
     this.sideBayAngleL = 0;
@@ -269,6 +274,7 @@ export class Plane extends Vehicle {
       }
     }
     const external = station.kind === "external";
+    let mainMounted = null;
     if (station.kind === "internal") {
       if (railLaunch) {
         // Doors stay shut; the already-extended rail round launches directly.
@@ -280,18 +286,36 @@ export class Plane extends Vehicle {
           if (station.mount && station.mount.x < 0) this.sideBayTimerL = 1.4;
           else this.sideBayTimerR = 1.4;
         } else {
-        // Launch from the first racked round and remove it so later shots do
-        // not leave a visible ghost missile inside the open main bay.
+          // Keep the racked model visible until the doors are actually open.
+          // The delayed release method below hides it on the detach frame.
           const bay = this.model.getObjectByName("j20-bay-missiles");
           if (bay) for (const m of bay.children) {
             if (m.userData.bayFired) continue;
+            mainMounted = m;
             m.getWorldPosition(origin);
-            m.visible = false;
-            m.userData.bayFired = true;
             break;
           }
         }
       }
+    }
+    const mainBayLaunch = station.kind === "internal" && !sideLabel.includes("侧");
+    if (mainBayLaunch) {
+      // Cannot detach yet: bayPhase has to reach the fully-open reference pose
+      // first. Ammo/cooldown are reserved now; update() releases the round.
+      this.pendingMainLaunch = {
+        missileDef,
+        target: this.lockTarget,
+        stationIndex: station.index,
+        visual: mainMounted,
+        targetName: this.lockTarget.name
+      };
+      this.bayTimer = Math.max(this.bayTimer || 0, 1.4);
+      this.game.hud.message("主弹舱开启", `${missileDef.name} · 舱门全开后脱离`, "info", 1500);
+      if (this.missileLoadout[id] <= 0) {
+        const next = MISSILE_ORDER.find(k => this.missileLoadout[k] > 0);
+        if (next) this.selectedMissile = next;
+      }
+      return true;
     }
     this.game.spawnMissile(this, this.lockTarget, missileDef, origin, {
       release: true,
@@ -345,6 +369,39 @@ export class Plane extends Vehicle {
     this.nukes = nukes;
   }
 
+  /** Detach a queued main-bay store only once the reference bay is fully open. */
+  _updatePendingMainLaunch() {
+    const pending = this.pendingMainLaunch;
+    if (!pending || this.bayPhase < 0.999) return false;
+    this.pendingMainLaunch = null;
+    const origin = new THREE.Vector3();
+    const station = this.stations[pending.stationIndex];
+    if (pending.visual) {
+      pending.visual.getWorldPosition(origin);
+      pending.visual.visible = false;
+      pending.visual.userData.bayFired = true;
+    } else if (station?.mount) {
+      origin.copy(station.mount);
+      this.object.localToWorld(origin);
+    } else {
+      origin.copy(this.position).addScaledVector(this.forward(new THREE.Vector3()), 1.5);
+    }
+    // Keep the already-open bay open for the drop, then let it close normally.
+    this.bayTimer = Math.max(this.bayTimer || 0, 1.4);
+    this.game.spawnMissile(this, pending.target, pending.missileDef, origin, {
+      release: true,
+      external: false,
+      station: pending.stationIndex,
+      ejectSpeed: 2.6,
+      ejectAxis: [0, -1, 0],
+      ejectAccel: J20_MAIN_EJECT_ACCEL
+    });
+    this.game.audio.shot(40, 0.8);
+    this.game.hud.message(`发射 ${pending.missileDef.name}`,
+      `主弹舱 · 脱离后点火 · 锁定：${pending.targetName}`, "kill", 1600);
+    return true;
+  }
+
   /** Attach the real missile meshes + pylons to the detailed GLB model. */
   _attachStores() {
     if (!canAttachStores(this)) return;
@@ -361,6 +418,7 @@ export class Plane extends Vehicle {
   /** Ground rearm: restore every hardpoint and put the external missiles back on the rails. */
   restoreLoadout() {
     if (!this.def.hardpoints) return;
+    this.pendingMainLaunch = null;
     for (const station of this.stations) {
       if (station.view?.group) this.model.remove(station.view.group);
     }
@@ -467,9 +525,11 @@ export class Plane extends Vehicle {
     this.updateCommon(dt);
     this._updateBurnStumps(dt);
     if (!this.alive) {
+      this.pendingMainLaunch = null;
       this._updateCrash(dt);
       return;
     }
+    this._updatePendingMainLaunch();
     if (this.postStall) {
       this._updatePostStall(dt, controls);
       return;
@@ -1266,6 +1326,7 @@ export class Plane extends Vehicle {
 
   destroy(attacker = null) {
     if (!this.alive) return;
+    this.pendingMainLaunch = null;
     this.postStall = false;
     this.crashImpactDone = false;
     for (const ab of this.refs?.afterburners || []) (ab.group || ab).visible = false;

@@ -31,6 +31,8 @@ export class Missile {
       : 0;
     this.ignited = this.releaseDelay <= 0;
     this.releaseForward = owner.forward(new THREE.Vector3());
+    this.ejectDirection = null;
+    this.ejectAccel = options.ejectAccel || 0;
     if (this.ignited) {
       // Direct launch (AI aircraft and other callers without hardpoints).
       this.velocity = owner.forward(new THREE.Vector3()).multiplyScalar(Math.max(140, owner.speed * 0.8));
@@ -38,8 +40,15 @@ export class Missile {
       this.speed = Math.max(90, owner.speed * (fastLaunch ? 1.35 : 0.35));
     } else {
       this.velocity = owner.velocity.clone();
-      const down = new THREE.Vector3(0, -1, 0).applyQuaternion(owner.object.quaternion);
-      this.velocity.addScaledVector(down, options.ejectSpeed ?? (this.external ? 1.6 : 2.6));
+      // Ejection is expressed in the aircraft's model frame. The default is
+      // out of the belly (local -Y); main-bay rounds also receive a continuous
+      // push along this axis throughout the unpowered release window.
+      const axis = options.ejectAxis
+        ? new THREE.Vector3(...options.ejectAxis)
+        : new THREE.Vector3(0, -1, 0);
+      axis.normalize().applyQuaternion(owner.object.quaternion);
+      this.ejectDirection = axis;
+      this.velocity.addScaledVector(axis, options.ejectSpeed ?? (this.external ? 1.6 : 2.6));
       this.speed = this.velocity.length();
     }
     this.seeker = def.seeker || "ARH";
@@ -183,6 +192,9 @@ export class Missile {
       // aircraft's velocity (plus the release kick), falls under gravity with
       // a little drag, and keeps its inertial launch attitude for half a second.
       this.velocity.y -= 9.81 * dt;
+      if (this.ejectAccel && this.ejectDirection) {
+        this.velocity.addScaledVector(this.ejectDirection, this.ejectAccel * dt);
+      }
       this.velocity.multiplyScalar(Math.exp(-0.22 * dt));
       this.position.addScaledVector(this.velocity, dt);
       this.mesh.position.copy(this.position);
