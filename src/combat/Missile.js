@@ -3,7 +3,7 @@ import { clamp } from "../core/Utils.js";
 import { buildMissileModel } from "./MissileModel.js";
 import { missileModelScale } from "../vehicles/Stores.js";
 
-const RELEASE_COAST_SECONDS = 1.0;
+const RELEASE_COAST_SECONDS = 0.5;
 
 /**
  * Guided air-to-air missile. Uses proportional-ish pursuit: velocity is
@@ -22,7 +22,7 @@ export class Missile {
     this.age = 0;
     this.dead = false;
     // Rail/bay releases coast inertially on the aircraft's velocity, with the
-    // release kick and gravity, for one second before the motor and seeker
+    // release kick and gravity, for half a second before the motor and seeker
     // activate. Direct SAM/AI launches have no release step and ignite at once.
     this.external = !!options.external;
     this.stationIndex = options.station ?? -1;
@@ -181,7 +181,7 @@ export class Missile {
     if (!this.ignited) {
       // Separation coast: no thrust, glow or guidance. The missile retains the
       // aircraft's velocity (plus the release kick), falls under gravity with
-      // a little drag, and keeps its inertial launch attitude for one second.
+      // a little drag, and keeps its inertial launch attitude for half a second.
       this.velocity.y -= 9.81 * dt;
       this.velocity.multiplyScalar(Math.exp(-0.22 * dt));
       this.position.addScaledVector(this.velocity, dt);
