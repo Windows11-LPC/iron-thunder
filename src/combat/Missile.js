@@ -3,6 +3,8 @@ import { clamp } from "../core/Utils.js";
 import { buildMissileModel } from "./MissileModel.js";
 import { missileModelScale } from "../vehicles/Stores.js";
 
+const RELEASE_COAST_SECONDS = 1.0;
+
 /**
  * Guided air-to-air missile. Uses proportional-ish pursuit: velocity is
  * rotated toward the target while speed builds up, then detonates with a
@@ -19,13 +21,13 @@ export class Missile {
     this.prev = origin.clone();
     this.age = 0;
     this.dead = false;
-    // External stores are released from their launch rail: the missile starts
-    // unpowered, keeps the aircraft's velocity, and drops away on gravity
-    // before the motor ignites and guidance takes over.
+    // Rail/bay releases coast inertially on the aircraft's velocity, with the
+    // release kick and gravity, for one second before the motor and seeker
+    // activate. Direct SAM/AI launches have no release step and ignite at once.
     this.external = !!options.external;
     this.stationIndex = options.station ?? -1;
     this.releaseDelay = options.release === true
-      ? (options.releaseDelay ?? (this.external ? 0.4 : 0.24))
+      ? (options.releaseDelay ?? RELEASE_COAST_SECONDS)
       : 0;
     this.ignited = this.releaseDelay <= 0;
     this.releaseForward = owner.forward(new THREE.Vector3());
@@ -51,6 +53,7 @@ export class Missile {
     this.trailPrev = null;
     this.life = (def.life || 8) + this.releaseDelay;
     this.mesh = this._buildMesh();
+    this.glow.visible = this.ignited;
     game.scene.add(this.mesh);
 
     // Camera-facing smoke ribbon: two vertices per frame with per-vertex
@@ -176,9 +179,9 @@ export class Missile {
     this.prev.copy(this.position);
 
     if (!this.ignited) {
-      // Rail separation: unpowered ballistic fall with a little drag, nose
-      // still pointing along the launch attitude.  Ignition happens after
-      // releaseDelay (0.4 s from an external pylon, 0.24 s from the bay).
+      // Separation coast: no thrust, glow or guidance. The missile retains the
+      // aircraft's velocity (plus the release kick), falls under gravity with
+      // a little drag, and keeps its inertial launch attitude for one second.
       this.velocity.y -= 9.81 * dt;
       this.velocity.multiplyScalar(Math.exp(-0.22 * dt));
       this.position.addScaledVector(this.velocity, dt);
@@ -186,6 +189,7 @@ export class Missile {
       this.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.releaseForward);
       if (this.age >= this.releaseDelay) {
         this.ignited = true;
+        this.glow.visible = true;
         this.speed = Math.max(110, this.velocity.length());
         // Motor ignition: white launch smoke volumes spill around the rail /
         // tube exit and linger after the missile leaves.
