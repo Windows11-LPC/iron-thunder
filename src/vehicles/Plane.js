@@ -245,34 +245,51 @@ export class Plane extends Vehicle {
       origin.copy(this.position).addScaledVector(this.forward(new THREE.Vector3()), 2);
     }
     const sideLabel = station.kind === "internal" ? (this.def.hardpoints[station.index]?.label || "") : "";
+    // Once G has swung a side rail out, that round is already outside with the
+    // doors closed. Firing it is a direct powered launch from the rail: no bay
+    // sequence, no one-second unpowered drop away from the aircraft.
+    const railLaunch = sideLabel.includes("侧") && this.dogfight && (this.sideExtend || 0) > 0.5;
     if (sideLabel.includes("侧")) {
       const sx = station.mount && station.mount.x < 0 ? -1 : 1;
-      origin.set(sx * (1.30 + 1.0 * (this.sideExtend || 0)), -0.98, 1.05);
-      this.object.localToWorld(origin);
       const smg = this.model.getObjectByName("j20-sidebay-missiles");
+      let mounted = null;
       if (smg) for (const m of smg.children) {
         const bx = m.userData.sideBayX ?? m.position.x;
-        if (!m.userData.sideBayFired && Math.sign(bx) === sx) { m.visible = false; m.userData.sideBayFired = true; break; }
+        if (!m.userData.sideBayFired && Math.sign(bx) === sx) { mounted = m; break; }
+      }
+      if (mounted) {
+        // Use the actual extended visual's centre so the flying missile starts
+        // exactly on its rail instead of at an independently estimated offset.
+        mounted.getWorldPosition(origin);
+        mounted.visible = false;
+        mounted.userData.sideBayFired = true;
+      } else {
+        origin.set(sx * (1.30 + 1.0 * (this.sideExtend || 0)), -0.98, 1.05);
+        this.object.localToWorld(origin);
       }
     }
     const external = station.kind === "external";
     if (station.kind === "internal") {
-      this.bayTimer = 1.4;
-      // Side bays (PL-10 stations) open their own small flank doors.
-      const label = this.def.hardpoints[station.index]?.label || "";
-      if (label.includes("侧")) {
-        if (station.mount && station.mount.x < 0) this.sideBayTimerL = 1.4;
-        else this.sideBayTimerR = 1.4;
+      if (railLaunch) {
+        // Doors stay shut; the already-extended rail round launches directly.
       } else {
+        if (!sideLabel.includes("侧")) this.bayTimer = 1.4;
+        // A stowed PL-10 still needs its own flank door; the main bay is never
+        // involved in a side-station launch.
+        if (sideLabel.includes("侧")) {
+          if (station.mount && station.mount.x < 0) this.sideBayTimerL = 1.4;
+          else this.sideBayTimerR = 1.4;
+        } else {
         // Launch from the first racked round and remove it so later shots do
         // not leave a visible ghost missile inside the open main bay.
-        const bay = this.model.getObjectByName("j20-bay-missiles");
-        if (bay) for (const m of bay.children) {
-          if (m.userData.bayFired) continue;
-          m.getWorldPosition(origin);
-          m.visible = false;
-          m.userData.bayFired = true;
-          break;
+          const bay = this.model.getObjectByName("j20-bay-missiles");
+          if (bay) for (const m of bay.children) {
+            if (m.userData.bayFired) continue;
+            m.getWorldPosition(origin);
+            m.visible = false;
+            m.userData.bayFired = true;
+            break;
+          }
         }
       }
     }
@@ -280,7 +297,8 @@ export class Plane extends Vehicle {
       release: true,
       external,
       station: station.index,
-      ejectSpeed: external ? 1.6 : 2.6
+      ejectSpeed: external ? 1.6 : 2.6,
+      releaseDelay: railLaunch ? 0 : undefined
     });
     // The mounted model leaves with the missile.
     if (viewMissile) {
