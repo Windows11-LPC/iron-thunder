@@ -281,18 +281,21 @@ export class Hangar {
   _updateBattleModeUi() {
     const def = this.def;
     if (!def) return;
-    const sea = this.mode === "sea";
     const plane = def.type === "plane";
+    // Ground vehicles have no naval / air mode. Selecting one while the
+    // hangar was set to sea drops back to the land battle and hides the
+    // aircraft-only mode switch completely.
+    if (!plane && this.mode === "sea") {
+      this.mode = "land";
+      try { localStorage.setItem("iron-thunder.battleMode", "land"); } catch {}
+    }
+    const sea = this.mode === "sea";
+    document.querySelector(".battle-mode-switch")?.classList.toggle("hidden", !plane);
     document.querySelectorAll("[data-battle-mode]").forEach(btn => {
       const active = btn.dataset.battleMode === this.mode;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
-      // Do not tell a tank driver to use a runway or a carrier. Only aircraft
-      // get the runway / carrier wording; ground vehicles keep the same mode
-      // switch with ground-war / air-war labels.
-      btn.textContent = btn.dataset.battleMode === "sea"
-        ? (plane ? "海上 · 航母" : "海上 · 空战")
-        : (plane ? "陆地 · 跑道" : "陆地 · 地面战");
+      btn.textContent = btn.dataset.battleMode === "sea" ? "海上 · 航母" : "陆地 · 跑道";
     });
     const modeText = document.getElementById("hangar-mode");
     if (modeText) {
