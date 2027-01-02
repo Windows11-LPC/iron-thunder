@@ -287,6 +287,12 @@ export class Hangar {
       const active = btn.dataset.battleMode === this.mode;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
+      // Do not tell a tank driver to use a runway or a carrier. Only aircraft
+      // get the runway / carrier wording; ground vehicles keep the same mode
+      // switch with ground-war / air-war labels.
+      btn.textContent = btn.dataset.battleMode === "sea"
+        ? (plane ? "海上 · 航母" : "海上 · 空战")
+        : (plane ? "陆地 · 跑道" : "陆地 · 地面战");
     });
     const modeText = document.getElementById("hangar-mode");
     if (modeText) {
