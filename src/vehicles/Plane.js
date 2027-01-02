@@ -16,13 +16,9 @@ const _guideAim = new THREE.Vector3();
 const _guideAxis = new THREE.Vector3();
 const _unitZ = new THREE.Vector3(0, 0, 1);
 const _worldUp = new THREE.Vector3(0, 1, 0);
-const _flightTarget = new THREE.Vector3();
 // Heavier arcade gravity: level lift still trims it out, but low-speed stalls,
 // lost wings and steep climbs now lose height decisively.
 const GRAVITY = 20;
-// Flight-path momentum: the nose can rotate quickly, while the velocity vector
-// catches up through lift/thrust over roughly half a second.
-const FLIGHT_INERTIA_RESPONSE = 2.2;
 const WRECK_GRAVITY = 34;
 // Measured from the J-20 animation tree in the supplied j20.grp:
 // j20_rot_1..4 open the outer leaves +/-145 deg with j20_main_phase;
@@ -48,7 +44,6 @@ export class Plane extends Vehicle {
     // World-downward velocity not already supplied by the nose direction (m/s).
     // Gravity accelerates it; aerodynamic lift and vertical drag oppose it.
     this.sinkRate = 0;
-    this._flightInertiaReady = false;
     this.engineOut = false;
     this.throttle = def.plane.throttle;
     this.angular = new THREE.Vector3();
@@ -742,16 +737,26 @@ export class Plane extends Vehicle {
       // With the AoA limiter off the engine is held back in high-alpha
       // manoeuvring: throttle response is halved, so a hard pull at low
       // throttle can bleed the speed down into a post-stall regime.
-      const responseRate = 2.4 * accelMul * (this.aoaLimiter ? 1 : 0.45);
-      let acceleration = (targetSpeed - this.speed) * responseRate;
       // p.accel is the airframe's maximum powered acceleration. Without this
       // ceiling the speed spring could supply arbitrarily large thrust at low
       // throttle, cancelling gravity and letting the jet hang nose-up. At idle
       // thrust is now much smaller than g·sin(climb angle), so a steep climb
-      // bleeds speed, stalls and falls. Drag/deceleration is not capped.
+      // bleeds speed, stalls and falls.
       const maxThrust = p.accel * this.throttle * engineFactor * accelMul * (this.aoaLimiter ? 1 : 0.45);
-      if (acceleration > maxThrust) acceleration = maxThrust;
-      this.speed += (acceleration - climb * GRAVITY) * dt;
+      if (this.speed < targetSpeed) {
+        // Thrust accelerates the airframe with its own inertia; power is
+        // limited by the engine rather than snapping instantly to target.
+        const responseRate = 2.4 * accelMul * (this.aoaLimiter ? 1 : 0.45);
+        const acceleration = Math.min((targetSpeed - this.speed) * responseRate, maxThrust);
+        this.speed += (acceleration - climb * GRAVITY) * dt;
+      } else {
+        // Closing the throttle does not brake on a spring. The aircraft coasts
+        // with its current momentum while aerodynamic drag bleeds excess speed
+        // gradually (about a 3.5 s time constant), and gravity still charges
+        // for any climb. This is longitudinal speed inertia.
+        const dragResponse = 1 - Math.exp(-dt * 0.28 * accelMul);
+        this.speed += (targetSpeed - this.speed) * dragResponse - climb * GRAVITY * dt;
+      }
       // No artificial 0.5×minSpeed floor: a steep, underpowered climb can run
       // out of airspeed completely; gravity then takes over.
       this.speed = clamp(this.speed, 0, p.maxSpeed * speedMul * 1.2);
@@ -792,24 +797,13 @@ export class Plane extends Vehicle {
       } else {
         this.velocity.set(0, 0, 0);
       }
-      this._flightInertiaReady = true;
     } else {
-      // Inertial flight path. The guided nose / stick still sets where the
-      // aircraft wants to go, but velocity keeps its previous momentum and
-      // bends toward that vector instead of snapping there in one frame.
-      _flightTarget.copy(_forward).multiplyScalar(this.speed);
-      _flightTarget.y -= this.sinkRate;
-      if (!this._flightInertiaReady) {
-        this.velocity.copy(_flightTarget);
-        this._flightInertiaReady = true;
-      } else {
-        const response = 1 - Math.exp(-dt * FLIGHT_INERTIA_RESPONSE);
-        this.velocity.lerp(_flightTarget, response);
-        const targetLen = _flightTarget.length();
-        const len = this.velocity.length();
-        if (len > 1e-6) this.velocity.multiplyScalar(targetLen / len);
-      }
-      this.position.addScaledVector(this.velocity, dt);
+      // The nose and flight path stay locked together; momentum lives in the
+      // longitudinal `speed` state above, not in a sideways/delayed turn.
+      this.position.addScaledVector(_forward, this.speed * dt);
+      this.position.y -= this.sinkRate * dt;
+      this.velocity.copy(_forward).multiplyScalar(this.speed);
+      this.velocity.y -= this.sinkRate;
     }
 
     // Keep the aircraft inside the playable area with a soft automatic turn.
@@ -865,9 +859,6 @@ export class Plane extends Vehicle {
       const liftoffSpeed = p.minSpeed * 0.85;
       if (wantRotate && this.time - (this.landedAt || 0) > 0.8 && this.pitchAngle > 0.12 && this.speed > liftoffSpeed) {
         this.landed = false;
-        // At rotation the wing starts carrying the aircraft: seed the path
-        // with the climb vector instead of the old horizontal taxi velocity.
-        this._flightInertiaReady = false;
         if (this.isPlayer) this.game.hud.message("起飞", "已离开跑道", "info", 1200);
       }
     } else if (this.position.y < groundNow + clearance) {
@@ -1064,9 +1055,7 @@ export class Plane extends Vehicle {
     this.psPitch = Math.asin(clamp(f.y, -1, 1));
     this.psYaw = Math.atan2(f.x, f.z);
     this.psRoll = this.bankAngle;
-    if (this.velocity.lengthSq() > 1) this.psVel.copy(this.velocity);
-    else this.psVel.copy(f).multiplyScalar(this.speed);
-    this.speed = this.psVel.length();
+    this.psVel.copy(f).multiplyScalar(this.speed);
     this.stalled = true;
     this.sinkRate = 0;
     if (this.isPlayer) {
@@ -1076,14 +1065,13 @@ export class Plane extends Vehicle {
 
   _exitPostStall(reason = "") {
     if (!this.postStall) return;
+    const fallingSpeed = Math.max(0, -this.psVel.y);
     this.postStall = false;
+    const f = this.forward(new THREE.Vector3());
     const p = this.def.plane;
-    const currentSpeed = Math.max(this.psVel.length(), p.minSpeed * 0.85);
-    this.speed = currentSpeed;
-    this.velocity.copy(this.psVel).multiplyScalar(currentSpeed / Math.max(this.psVel.length(), 1e-4));
-    // Keep the actual falling velocity vector as momentum; normal-flight
-    // inertia will curve it back toward the nose after flow reattaches.
-    this.sinkRate = 0;
+    this.speed = Math.max(this.speed, p.minSpeed * 0.85);
+    this.velocity.copy(f).multiplyScalar(this.speed);
+    this.sinkRate = clamp(fallingSpeed, 0, 60);
     this.stalled = false;
     this.alpha = 0;
     this.attackAngle = 0;
