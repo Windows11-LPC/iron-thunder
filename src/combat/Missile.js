@@ -422,8 +422,18 @@ export class Missile {
         this.target.receiveBlast(0, 1, this.def.damage, this.owner);
       }
     }
-    this.game.effects.explosion(this.position.clone(), 1.9, ground);
-    this.game.audio.explosion(this.game.volumeAt(this.position));
-    this.game.applyBlast(this.position, this.def.radius, this.def.damage * 0.55, this.owner);
+    const onWater = ground && (this.game.world.isWaterAt?.(this.position.x, this.position.z) ?? false);
+    if (onWater) {
+      // A missile that runs out of sky into the sea makes a splash, not a
+      // ground fireball (and does not scorch the water).
+      const p = this.position.clone();
+      p.y = 0.06;
+      this.game.effects.waterSplash(p, 1.35, Math.abs(this.velocity?.y || 0));
+      this.game.audio.splash?.(this.game.volumeAt(this.position));
+    } else {
+      this.game.effects.explosion(this.position.clone(), 1.9, ground);
+      this.game.audio.explosion(this.game.volumeAt(this.position));
+      this.game.applyBlast(this.position, this.def.radius, this.def.damage * 0.55, this.owner);
+    }
   }
 }

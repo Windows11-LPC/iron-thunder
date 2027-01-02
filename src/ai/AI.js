@@ -239,8 +239,21 @@ export class JetAI {
   update(dt) {
     const p = this.plane;
     if (!p.alive) return;
-    const playerIsAir = this.game.player?.alive && (this.game.player.def.type === "plane" || this.game.player.def.type === "spaag");
-    const target = playerIsAir ? this.game.player : null;
+    let target = null;
+    if (this.game.mode === "sea") {
+      // Air-to-air theatre with wingmen on both sides: pick the nearest live
+      // hostile aircraft instead of always hunting the human player.
+      let nearest = Infinity;
+      for (const v of this.game.vehicles) {
+        if (!v.alive || v.team === p.team || v.def.type !== "plane") continue;
+        const d = p.position.distanceToSquared(v.position);
+        if (d < nearest) { nearest = d; target = v; }
+      }
+    } else {
+      const playerIsAir = this.game.player?.alive && (this.game.player.def.type === "plane" || this.game.player.def.type === "spaag");
+      target = playerIsAir ? this.game.player : null;
+    }
+    this.target = target;
     const desired = new THREE.Vector3();
     let dist = Infinity;
 

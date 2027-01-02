@@ -108,6 +108,12 @@ export class Plane extends Vehicle {
     this.sideBayAngleR = 0;
     this.burnStumps = [];
     this.crashImpactDone = false;
+    // Water entry is a separate state from a ground-impact explosion: the
+    // wreck (or an intact aircraft ditching) splashes and sinks instead.
+    this.sinking = false;
+    this.sinkTime = 0;
+    this.sinkSpeed = 0;
+    this.sinkDone = false;
     this.dogfight = false;
     this.dogfightT = 0;
     this.sideBayHold = false;
@@ -845,12 +851,20 @@ export class Plane extends Vehicle {
     const clearance = clamp((this.def.plane.length || 10) * 0.14, 1.2, 3.2);
     const groundNow = this.game.world.heightAt(this.position.x, this.position.z);
     const sink = Math.max(0, -_forward.y * this.speed + this.sinkRate);
+    const overWater = this.game.world.isWaterAt?.(this.position.x, this.position.z) ?? false;
 
     // Rolling off a raised deck (e.g. the carrier bow) must be a fall, not a
     // teleport down onto the water height field.
     if (this.landed && groundNow + clearance < this.position.y - 0.6) {
       this.landed = false;
       this.landedAt = this.time;
+    }
+
+    // The sea has no wheels-on-ground state. Any aircraft that reaches the
+    // water surface ditches: splash, then sink (never an explosion or landing).
+    if (overWater && this.position.y <= clearance + 0.08) {
+      this._ditchWater(this.damage.lastAttacker);
+      return;
     }
 
     if (this.landed) {
@@ -879,8 +893,7 @@ export class Plane extends Vehicle {
     } else if (this.position.y < groundNow + clearance) {
       const level = Math.abs(this.pitchAngle) < 0.22 && Math.abs(this.bankAngle) < 0.4;
       const soft = sink < 7;
-      const overWater = this.game.world.isWaterAt?.(this.position.x, this.position.z) ?? false;
-      if (level && soft && this.speed < 125 && !overWater) {
+      if (level && soft && this.speed < 125) {
         // Touchdown: settle onto the ground instead of exploding.
         this.landed = true;
         this.landedAt = this.time;
@@ -1166,8 +1179,13 @@ export class Plane extends Vehicle {
 
     const ground = this.game.world.heightAt(this.position.x, this.position.z);
     this.agl = this.position.y - ground;
-    this.groundWarning = this.agl < 120;
+    const overWater = this.game.world.isWaterAt?.(this.position.x, this.position.z) ?? false;
+    this.groundWarning = !overWater && this.agl < 120;
     if (this.position.y <= ground + 2.0) {
+      if (overWater) {
+        this._ditchWater(this.damage.lastAttacker);
+        return;
+      }
       this.position.y = ground + 2.0;
       this.destroy(this.damage.lastAttacker);
       return;
@@ -1369,8 +1387,11 @@ export class Plane extends Vehicle {
       if (Math.random() < 0.35) this.game.effects.fire(worldPos, 1.0 + Math.random() * 0.3);
     }
     if (this.isPlayer) {
+      const overSea = this.game.world.isWaterAt?.(this.position.x, this.position.z) ?? false;
       this.game.hud.message(key === "tail" ? "尾段断裂 · 发动机熄火" : "机翼断裂",
-        key === "tail" ? "推力丧失 · 保持滑翔或迫降" : "残片坠落 · 落地二次爆炸", "warn", 2200);
+        key === "tail"
+          ? (overSea ? "推力丧失 · 入水将沉没" : "推力丧失 · 保持滑翔或迫降")
+          : (overSea ? "残片坠海 · 将会沉没" : "残片坠落 · 落地二次爆炸"), "warn", 2200);
     }
     return true;
   }
@@ -1448,7 +1469,72 @@ export class Plane extends Vehicle {
     }
   }
 
+  /**
+   * An aircraft that is still alive reaches the sea surface. This is a
+   * ditching, not a ground crash: record the loss, splash, then sink without
+   * the vehicle-explosion fireball that the generic destroy() path emits.
+   */
+  _ditchWater(attacker = null) {
+    if (!this.alive) return;
+    const impactSpeed = Math.abs(this.velocity?.y || 0);
+    this.landed = false;
+    this.pendingMainLaunch = null;
+    this.postStall = false;
+    this.alive = false;
+    this.deathTime = 0;
+    this.damage.destroyed = true;
+    this.lastAttacker = attacker;
+    this.engineOut = true;
+    this.throttle = 0;
+    for (const ab of this.refs?.afterburners || []) (ab.group || ab).visible = false;
+    if (this.vaporCone?.mesh) this.vaporCone.mesh.visible = false;
+    this.crashTimer = 0;
+    this.game.onVehicleDestroyed(this, attacker);
+    const point = this.position.clone();
+    point.y = 0.06;
+    this._beginWaterSink(
+      point,
+      clamp(0.85 + (this.def.plane.length || 10) / 28, 0.95, 2.1),
+      impactSpeed
+    );
+  }
+
+  /** Start the common splash + sinking state for ditching or wreck entry. */
+  _beginWaterSink(point, scale = 1.5, impactSpeed = 0) {
+    this.crashImpactDone = true;
+    this.crashVel.set(0, 0, 0);
+    this.burnStumps.length = 0;
+    if (this.damage) this.damage.fire = false;
+    this.sinking = true;
+    this.sinkDone = false;
+    this.sinkTime = 0;
+    this.sinkSpeed = 1.15;
+    const splashPoint = point.clone();
+    splashPoint.y = 0.06;
+    this.game.effects.waterSplash(splashPoint, scale, impactSpeed);
+    this.game.audio.splash?.(this.isPlayer ? 0.85 : 0.5);
+    if (this.isPlayer) {
+      this.game.hud.message("坠海", "机体失去浮力 · 正在沉没", "warn", 3000);
+    }
+  }
+
+  _updateSinking(dt) {
+    this.sinkTime += dt;
+    // Ballast/fill slow the descent slightly instead of accelerating like a
+    // rock. The opaque sea surface hides the wreck as it goes under.
+    this.sinkSpeed = Math.min(3.8, this.sinkSpeed + dt * 0.55);
+    this.position.y -= this.sinkSpeed * dt;
+    this.object.rotation.x += dt * 0.055;
+    this.object.rotation.z += dt * 0.032;
+    if (this.sinkTime > 8 || this.position.y < -10) {
+      this.sinking = false;
+      this.sinkDone = true;
+      this.object.visible = false;
+    }
+  }
+
   _updateCrash(dt) {
+    if (this.sinking) { this._updateSinking(dt); return; }
     if (this.crashImpactDone) return;
     this.crashTimer += dt;
     this.crashVel.y -= WRECK_GRAVITY * dt;
@@ -1459,6 +1545,7 @@ export class Plane extends Vehicle {
     const nose = this.forward(new THREE.Vector3()).multiplyScalar((this.def.plane.length || 10) * 0.48).add(this.position);
     const noseGround = this.game.world.heightAt(nose.x, nose.z);
     const ground = this.game.world.heightAt(this.position.x, this.position.z);
+    const overWater = this.game.world.isWaterAt?.(this.position.x, this.position.z) ?? false;
     const noseHit = nose.y <= noseGround;
     const impact = noseHit || this.position.y <= ground + 0.8;
     if (!this.breakupDone && (this.crashTimer >= 0.12 || impact)) {
@@ -1467,6 +1554,16 @@ export class Plane extends Vehicle {
       for (const st of this.burnStumps) st.t = 14;
     }
     if (impact) {
+      if (overWater) {
+        const c = noseHit ? nose.clone() : this.position.clone();
+        c.y = 0.06;
+        this._beginWaterSink(
+          c,
+          clamp(1.0 + (this.def.plane.length || 10) / 30, 1.1, 2.2),
+          Math.abs(this.crashVel.y)
+        );
+        return;
+      }
       this.position.y += Math.max(ground + 0.8 - this.position.y, noseGround - nose.y);
       this.crashVel.set(0, 0, 0);
       this.crashImpactDone = true;

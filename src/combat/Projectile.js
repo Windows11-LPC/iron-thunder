@@ -120,14 +120,21 @@ export class Projectile {
     const groundY = this.game.world.heightAt(this.position.x, this.position.z);
     if (this.position.y <= groundY + 0.08) {
       this.position.y = groundY + 0.08;
+      const onWater = this.game.world.isWaterAt?.(this.position.x, this.position.z) ?? false;
       if (this.type === "bomb") {
         this._explode(this.position, true);
       } else if (this.type === "flak") {
-        this.game.effects.flak(this.position);
+        if (onWater) this.game.effects.impact(this.position, new THREE.Vector3(0, 1, 0), "water");
+        else this.game.effects.flak(this.position);
         this._remove();
       } else {
-        this.game.effects.impact(this.position, new THREE.Vector3(0, 1, 0), "ground");
-        if (this.type === "shell") {
+        this.game.effects.impact(this.position, new THREE.Vector3(0, 1, 0), onWater ? "water" : "ground");
+        if (this.type === "shell" && onWater) {
+          const p = this.position.clone();
+          p.y = 0.06;
+          this.game.effects.waterSplash(p, 0.5, Math.abs(this.velocity.y));
+          this.game.audio.splash?.(this.game.volumeAt(this.position) * 0.6);
+        } else if (this.type === "shell") {
           this.game.effects.shellBlast(this.position, this.he ? 0.8 : 0.42, false);
           this.game.audio.shellBoom(this.game.volumeAt(this.position) * (this.he ? 0.8 : 0.45));
           if (this.he) this.game.applyBlast(this.position, 4.5, this.damage * 0.35, this.owner);
@@ -187,9 +194,17 @@ export class Projectile {
   }
 
   _explode(pos, ground) {
-    this.game.effects.explosion(pos.clone(), 2.0, ground);
-    this.game.audio.explosion(this.game.volumeAt(pos));
-    this.game.applyBlast(pos, this.blastRadius, this.damage, this.owner);
+    const onWater = ground && (this.game.world.isWaterAt?.(pos.x, pos.z) ?? false);
+    if (onWater) {
+      const p = pos.clone();
+      p.y = 0.06;
+      this.game.effects.waterSplash(p, this.type === "bomb" ? 1.4 : 1.0, Math.abs(this.velocity?.y || 0));
+      this.game.audio.splash?.(this.game.volumeAt(pos));
+    } else {
+      this.game.effects.explosion(pos.clone(), 2.0, ground);
+      this.game.audio.explosion(this.game.volumeAt(pos));
+      this.game.applyBlast(pos, this.blastRadius, this.damage, this.owner);
+    }
     this._remove();
   }
 

@@ -172,7 +172,7 @@ export class HUD {
       this.capFill.style.width = `${(downed / total) * 100}%`;
       this.capFill.classList.remove("red");
       this.capStatus.style.color = remaining === 0 ? "#cbd77a" : "";
-      this.capStatus.textContent = remaining ? `剩余 ${remaining} 架 Su-35` : "空域已肃清";
+      this.capStatus.textContent = remaining ? `还需击落 ${remaining} 架 Su-35` : "空域已肃清";
     } else {
       const control = game.capture.control;
       const mag = Math.abs(control);
@@ -411,9 +411,12 @@ export class HUD {
     for (const v of game.vehicles) {
       if (v === p || !v.alive) continue;
       const dist = p.position.distanceTo(v.position);
-      if (dist > 700) continue;
       const ally = v.team === p.team;
-      if (ally && dist > 220) continue;
+      const allyPlane = ally && v.def.type === "plane";
+      // A naval wingman should stay identifiable while flying formation /
+      // engaging ahead instead of disappearing at the old 220 m ally range.
+      if (dist > (allyPlane ? 1400 : 700)) continue;
+      if (ally && !allyPlane && dist > 220) continue;
       const pos = v.getCenter(new THREE.Vector3()).project(this.camera);
       if (pos.z > 1 || pos.z < -1) continue;
       const x = (pos.x * 0.5 + 0.5) * w;
@@ -436,7 +439,7 @@ export class HUD {
       el.style.top = `${y}px`;
       el.style.opacity = dist > 450 ? "0.5" : "1";
       el.querySelector(".m-dist").textContent = locked ? `${Math.round(dist)}m · LOCK` : `${Math.round(dist)}m`;
-      el.querySelector(".m-name").textContent = dist < 280 || locked ? v.name : "";
+      el.querySelector(".m-name").textContent = dist < 280 || locked || (allyPlane && game.mode === "sea") ? v.name : "";
       visibleIndex++;
       if (visibleIndex > 12) break;
     }

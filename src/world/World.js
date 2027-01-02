@@ -943,6 +943,7 @@ export class World {
 
   update(dt) {
     this.time += dt;
+    if (this.carrier?.update) this.carrier.update(this.time);
     if (this.oceanMap) {
       // Two slowly drifting wave layers keep the water alive at low cost.
       this.oceanMap.offset.x += dt * 0.0009;

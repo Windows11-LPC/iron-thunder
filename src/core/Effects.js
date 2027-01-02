@@ -220,6 +220,88 @@ export class Effects {
     if (kind === "metal") this._shake = Math.max(this._shake || 0, 0.08);
   }
 
+  /**
+   * Aircraft / debris entering the sea: a white spray column, falling
+   * droplets, a low mist skirt and expanding surface rings. No fireball,
+   * scorch mark or explosion light - water is not ground.
+   */
+  waterSplash(pos, scale = 1, impactSpeed = 0) {
+    const s = clamp(scale, 0.4, 2.8);
+    const base = new THREE.Vector3(pos.x, 0.06, pos.z);
+    const power = 1 + Math.min(0.75, Math.abs(impactSpeed || 0) / 60);
+    const lift = (0.55 + 0.45 * s) * power;
+    // Central spray column.
+    const plumeCount = Math.round(10 + 6 * s);
+    for (let i = 0; i < plumeCount; i++) {
+      this.normal.spawn({
+        pos: new THREE.Vector3(base.x + randomRange(-0.7, 0.7) * s, 0.06, base.z + randomRange(-0.7, 0.7) * s),
+        vel: new THREE.Vector3(randomRange(-1.4, 1.4) * s, randomRange(5, 17) * lift, randomRange(-1.4, 1.4) * s),
+        color: Math.random() > 0.35 ? 0xffffff : 0xe2f8ff,
+        size: randomRange(1.5, 2.8) * s,
+        endSize: randomRange(5.5, 10.0) * s,
+        life: randomRange(1.0, 1.9),
+        drag: 0.9, gravity: 9, alpha: 0.9, fadeIn: 0.012
+      });
+    }
+    // Outward and falling droplets, normal-blended so they read as water
+    // rather than glowing sparks.
+    const drops = Math.round(30 + 16 * s);
+    for (let i = 0; i < drops; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const radial = randomRange(1.0, 6.5) * s;
+      this.normal.spawn({
+        pos: new THREE.Vector3(base.x + randomRange(-0.5, 0.5), 0.06 + randomRange(0, 0.4), base.z + randomRange(-0.5, 0.5)),
+        vel: new THREE.Vector3(Math.cos(a) * radial, randomRange(3, 15) * lift, Math.sin(a) * radial),
+        color: Math.random() > 0.5 ? 0xffffff : 0xcdeef6,
+        size: randomRange(0.32, 0.78) * s,
+        endSize: randomRange(0.5, 1.05) * s,
+        life: randomRange(0.6, 1.4),
+        drag: 0.3, gravity: 15, alpha: 1.0, fadeIn: 0.005
+      });
+    }
+    // Low mist skirt hugging the surface.
+    const mist = Math.round(14 + 9 * s);
+    for (let i = 0; i < mist; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = randomRange(1.2, 4.2) * s;
+      this.normal.spawn({
+        pos: base.clone().add(new THREE.Vector3(Math.cos(a) * r, randomRange(0.2, 1.2), Math.sin(a) * r)),
+        vel: new THREE.Vector3(Math.cos(a) * r * 0.7, randomRange(1.0, 4.2) * s, Math.sin(a) * r * 0.7),
+        color: 0xdaf5fc,
+        size: randomRange(1.6, 2.8) * s,
+        endSize: randomRange(6.0, 12.0) * s,
+        life: randomRange(1.3, 2.4),
+        drag: 1.2, gravity: 0.5, alpha: 0.48
+      });
+    }
+    // Expanding surface rings.
+    for (let k = 0; k < 3; k++) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.94, 1, 56),
+        new THREE.MeshBasicMaterial({ color: 0xe7fbff, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(pos.x, 0.065 + k * 0.012, pos.z);
+      ring.scale.setScalar(0.4 + k * 0.22);
+      this.scene.add(ring);
+      this.rings.push({
+        mesh: ring, life: -0.14 * k, maxLife: 1.9 + k * 0.55,
+        scale: s * (0.82 + k * 0.36), grow: 7.2, alpha: 0.6 - k * 0.13
+      });
+    }
+    // Matte foam patch under the spray.
+    const foam = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 36),
+      new THREE.MeshBasicMaterial({ color: 0xd9f4fa, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false })
+    );
+    foam.rotation.x = -Math.PI / 2;
+    foam.position.set(pos.x, 0.045, pos.z);
+    foam.scale.setScalar(0.8);
+    this.scene.add(foam);
+    this.rings.push({ mesh: foam, life: 0, maxLife: 2.8, scale: s * 0.75, grow: 3.6, alpha: 0.3 });
+    this._shake = Math.max(this._shake || 0, 0.18 * s);
+  }
+
   ricochet(point, dir) {
     for (let i = 0; i < 12; i++) {
       const vel = dir.clone().multiplyScalar(-randomRange(5, 20));
@@ -806,14 +888,19 @@ export class Effects {
       const r = this.rings[i];
       r.life += dt;
       const t = r.life / r.maxLife;
+      if (r.life < 0) {
+        r.mesh.visible = false;
+        continue;
+      }
+      r.mesh.visible = true;
       if (t >= 1) {
         this.scene.remove(r.mesh);
         r.mesh.geometry.dispose();
         r.mesh.material.dispose();
         this.rings.splice(i, 1);
       } else {
-        r.mesh.scale.setScalar(1 + t * 13 * r.scale);
-        r.mesh.material.opacity = (1 - t) * 0.45;
+        r.mesh.scale.setScalar(1 + t * (r.grow ?? 13) * r.scale);
+        r.mesh.material.opacity = (1 - t) * (r.alpha ?? 0.45);
       }
     }
 

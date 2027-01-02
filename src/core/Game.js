@@ -331,6 +331,24 @@ export class Game {
         });
       }
     }
+    if (this.sea) {
+      // 2v2 carrier duel: the player gets one J-16 wingman so the naval
+      // theatre is not a solo ace-vs-pair fight.
+      const wingman = {
+        team: "blue",
+        defId: "j16",
+        skill: 0.72,
+        name: "僚机-1",
+        index: 0,
+        count: 1,
+        air: true,
+        vehicle: null,
+        ai: null,
+        respawnAt: 0
+      };
+      this.botRecords.push(wingman);
+      this._spawnBot(wingman);
+    }
     if (this.sea || ((this.def.type === "plane" || this.def.type === "spaag") && this.def.missileLoadout !== null)) {
       for (let i = 0; i < 2; i++) {
         const record = {
@@ -358,7 +376,7 @@ export class Game {
       let s, pos;
       if (this.sea) {
         s = record.team === "blue"
-          ? { x: -260, y: 1500, z: 1300, heading: 0 }
+          ? { x: -90, y: 180, z: 190, heading: 0 }
           : { x: 280, y: 1500, z: 3200, heading: Math.PI };
         pos = new THREE.Vector3(
           s.x + (record.index - (record.count - 1) / 2) * 42,
@@ -430,7 +448,7 @@ export class Game {
     this.started = true;
     this.audio.unlock();
     if (this.sea) {
-      this.hud.message("航母出击", "按住 W 加满油门滑跑 · 鼠标向上拉杆离地 · 击落两架敌机", "info", 5600);
+      this.hud.message("航母出击", "按住 W 滑跑 · 拉杆离地 · 僚机-1 已升空 · 击落两架敌机", "info", 5600);
     } else if (this.def.type === "plane") {
       this.hud.message("跑道起飞", "按住 W 加满油门滑跑 · 鼠标向上拉杆离地 · 升空后迎敌", "info", 5600);
     } else {
@@ -1753,6 +1771,14 @@ export class Game {
     this.aircraftDebris.push(group);
   }
 
+  _removeAircraftDebris(index, group) {
+    this.aircraftDebris.splice(index, 1);
+    this.scene.remove(group);
+    group.traverse(o => {
+      if (o.isMesh) o.geometry?.dispose?.();
+    });
+  }
+
   _updateAircraftDebris(dt) {
     if (!this.aircraftDebris || !this.aircraftDebris.length) return;
     for (let i = this.aircraftDebris.length - 1; i >= 0; i--) {
@@ -1760,6 +1786,22 @@ export class Game {
       const d = g.userData.debris;
       if (!d) { this.aircraftDebris.splice(i, 1); continue; }
       d.life += dt;
+      // After a water entry the piece stops burning and sinks under buoyant
+      // drag. The opaque sea surface hides it; there is no ground explosion.
+      if (d.water) {
+        d.waterT = (d.waterT || 0) + dt;
+        d.vel.x *= Math.exp(-1.35 * dt);
+        d.vel.z *= Math.exp(-1.35 * dt);
+        d.vel.y += (-2.6 - d.vel.y) * (1 - Math.exp(-1.4 * dt));
+        g.position.addScaledVector(d.vel, dt);
+        const spinDamp = Math.exp(-1.5 * dt);
+        d.spin.x *= spinDamp; d.spin.y *= spinDamp; d.spin.z *= spinDamp;
+        g.rotateX(d.spin.x * dt);
+        g.rotateY(d.spin.y * dt);
+        g.rotateZ(d.spin.z * dt);
+        if (d.waterT > 6 || g.position.y < -9) this._removeAircraftDebris(i, g);
+        continue;
+      }
       // Heavier airframe chunks: keep their inherited forward momentum, but
       // accelerate downward decisively instead of hanging under the explosion.
       d.vel.y -= 36 * dt;
@@ -1769,6 +1811,7 @@ export class Game {
       g.rotateY(d.spin.y * dt);
       g.rotateZ(d.spin.z * dt);
       const ground = this.world.heightAt(g.position.x, g.position.z);
+      const overWater = this.world.isWaterAt?.(g.position.x, g.position.z) ?? false;
       d.smoke -= dt;
       if (d.smoke <= 0) {
         d.smoke = 0.08;
@@ -1781,6 +1824,20 @@ export class Game {
           this.effects.damageSmoke(g.position, Math.min(1.5, d.radius * 0.25));
         }
       }
+      if (overWater && g.position.y <= 1.0) {
+        const p = g.position.clone();
+        p.y = 0.06;
+        const scale = clamp(0.45 + d.radius * 0.22, 0.55, 1.7);
+        this.effects.waterSplash(p, scale, Math.abs(d.vel.y));
+        this.audio.splash?.(clamp(this.volumeAt(p), 0.12, 0.55));
+        d.water = true;
+        d.waterT = 0;
+        d.vel.x *= 0.25;
+        d.vel.z *= 0.25;
+        d.vel.y = Math.min(d.vel.y * 0.18, -1.2);
+        g.position.y = Math.max(g.position.y, 0.25);
+        continue;
+      }
       if (g.position.y <= ground + 1.0) {
         const p = g.position.clone();
         p.y = ground + 1.0;
@@ -1788,13 +1845,7 @@ export class Game {
         this.effects.explosion(p, 1.1, true);
         this.audio.explosion(Math.min(1, this.volumeAt(p)));
         this.applyBlast(p, 36, 520, d.owner);
-        this.aircraftDebris.splice(i, 1);
-        this.scene.remove(g);
-        g.traverse(o => {
-          if (o.isMesh) {
-            o.geometry?.dispose?.();
-          }
-        });
+        this._removeAircraftDebris(i, g);
         continue;
       }
     }
@@ -1811,7 +1862,12 @@ export class Game {
   }
 
   onVehicleDestroyed(victim, attacker) {
-    this.teams[victim.team].tickets = Math.max(0, this.teams[victim.team].tickets - 65);
+    // The naval mission progress stays in the player's hands. A wingman may
+    // shoot down enemies and draw fire, but only the player's own kills and
+    // deaths move tickets; otherwise AI-vs-AI can end the sortie before the
+    // player has even left the deck.
+    const decisive = !this.sea || victim.isPlayer || attacker?.isPlayer;
+    if (decisive) this.teams[victim.team].tickets = Math.max(0, this.teams[victim.team].tickets - 65);
     this.wrecks.push({ vehicle: victim, at: this.elapsed + 34 });
     if (victim.isPlayer) {
       this._onPlayerDestroyed(attacker);

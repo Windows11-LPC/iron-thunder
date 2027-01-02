@@ -196,6 +196,14 @@ export class AudioManager {
     this._tone(48, 18, 1.4, 0.32 * volume, "triangle");
   }
 
+  /** Water impact: a broad hiss and low gulp, deliberately unlike an explosion. */
+  splash(volume = 1) {
+    if (!this.ready) return;
+    this._noiseBurst(1.05, 0.5 * volume, 1900, "lowpass", 0.025);
+    this._noiseBurst(0.7, 0.28 * volume, 520, "lowpass", 0.04);
+    this._tone(160, 48, 0.6, 0.16 * volume, "sine");
+  }
+
   hit(penetrated) {
     if (!this.ready) return;
     if (penetrated) {
