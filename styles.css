@@ -532,11 +532,13 @@ kbd {
   text-shadow: 0 2px 8px #000;
 }
 .hit-message.show { animation: hitMsg 1.4s ease both; }
+.hit-message.kill.show { animation: hitKillMsg 1.4s ease both; }
 .hit-message small { display: block; margin-top: 4px; color: rgba(235,239,222,.65); font: 8px var(--mono); letter-spacing: .16em; }
 .hit-message.pen { color: #e7ef9e; }
 .hit-message.nopen { color: #d9b47c; }
 .hit-message.kill { color: #ff7d62; }
 @keyframes hitMsg { 0% { opacity: 0; transform: translate(-50%, 8px); } 15% { opacity: 1; transform: translate(-50%, 0); } 75% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes hitKillMsg { 0%, 75% { opacity: 1; transform: translateX(-50%); } 100% { opacity: 0; transform: translateX(-50%); } }
 .lock-warning {
   position: absolute; left: 50%; top: 176px; transform: translateX(-50%);
   width: max-content; white-space: nowrap;
@@ -550,9 +552,11 @@ kbd {
   text-align: center; opacity: 0; pointer-events: none;
 }
 .center-message.show { animation: centerMsg 2.6s ease both; }
+.center-message.kill.show { animation: centerKillMsg 2.6s ease both; }
 .center-message b { display: block; font: 700 22px var(--font-cn); letter-spacing: .16em; color: #f0f1de; }
 .center-message span { display: block; margin-top: 8px; color: rgba(235,239,220,.62); font: 8px var(--mono); letter-spacing: .24em; }
 @keyframes centerMsg { 0% { opacity: 0; transform: translate(-50%,-45%); } 12% { opacity: 1; transform: translate(-50%,-50%); } 78% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes centerKillMsg { 0%, 78% { opacity: 1; transform: translate(-50%,-50%); } 100% { opacity: 0; transform: translate(-50%,-50%); } }
 
 .bottom-left { position: absolute; left: 22px; bottom: 18px; display: flex; flex-direction: column; gap: 9px; }
 .minimap-panel { width: 236px; padding: 8px 8px 7px; border: 1px solid var(--line); background: rgba(8,11,8,.61); backdrop-filter: blur(9px); }

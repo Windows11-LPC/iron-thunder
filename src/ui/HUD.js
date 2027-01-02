@@ -766,6 +766,7 @@ export class HUD {
     const el = this.centerMessage;
     el.innerHTML = `<b>${text}</b>${sub ? `<span>${sub}</span>` : ""}`;
     el.className = "center-message";
+    if (type === "kill") el.classList.add("kill");
     void el.offsetWidth;
     el.classList.add("show");
     el.style.color = type === "warn" ? "#e4b36b" : type === "kill" ? "#e7ef9e" : "";

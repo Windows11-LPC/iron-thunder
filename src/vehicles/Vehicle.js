@@ -145,6 +145,9 @@ export class Vehicle {
     this.deathTime = 0;
     this.damage.destroyed = true;
     this.lastAttacker = attacker;
+    // Announce the kill before the heavy explosion / material-clone work so
+    // the kill prompt is not held back behind the visual effects burst.
+    this.game.onVehicleDestroyed(this, attacker);
 
     const center = this.getCenter(new THREE.Vector3());
     this.game.effects.explosion(center, this.def.type === "plane" ? 1.4 : 1.25, this.def.type === "tank");
@@ -175,7 +178,6 @@ export class Vehicle {
       this.crashVel = this.velocity.clone();
     }
 
-    this.game.onVehicleDestroyed(this, attacker);
   }
 
   dispose() {

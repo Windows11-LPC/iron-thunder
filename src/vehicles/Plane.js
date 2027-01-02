@@ -869,24 +869,37 @@ export class Plane extends Vehicle {
 
     if (this.landed) {
       this.position.y = groundNow + clearance;
-      // Level the airframe out along the ground while taxiing.  Once the jet
-      // has enough roll speed the pilot may pull the nose up (rotation) — do
-      // not keep slerping it back to level, or takeoff becomes impossible.
+      // Ground handling is a hard constraint, not a soft assist. The old code
+      // only slerped the wings level and still let mouse/A-D torque overwhelm
+      // that slerp, so a parked or slow aircraft could bank onto one wing.
       const flat = new THREE.Vector3(_forward.x, 0, _forward.z);
-      if (flat.lengthSq() > 1e-4) flat.normalize();
-      const level = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(0, Math.atan2(flat.x, flat.z), 0, "YXZ")
-      );
       const rotationSpeed = p.minSpeed * 0.68;
+      const liftoffSpeed = p.minSpeed * 0.85;
       // "Pulling back" on the ground = the mouse guide points above the horizon.
       // Only then may the nose rotate up; otherwise the jet keeps settling flat
       // (a plain touchdown will not bounce straight back into the air).
       const wantRotate = this.guideDir ? this.guideDir.y > 0.10 : false;
-      if (this.speed < rotationSpeed || !wantRotate) this.object.quaternion.slerp(level, clamp(dt * 2.4, 0, 1));
+      const canRotate = wantRotate && this.speed >= rotationSpeed;
+      if (flat.lengthSq() > 1e-4) {
+        flat.normalize();
+        const rawYaw = Math.atan2(flat.x, flat.z);
+        // Nose-wheel steering: no pivoting on the spot at zero speed, and
+        // only a modest speed-scaled turn rate once the aircraft is rolling.
+        const maxYaw = clamp(this.speed / 30, 0, 1) * 0.6 * dt;
+        this.heading = wrapAngle(this.heading + clamp(wrapAngle(rawYaw - this.heading), -maxYaw, maxYaw));
+      }
+      // Roll is always locked while the wheels are on the ground; pitch is
+      // allowed only after rotation speed and with the pilot pulling back.
+      this.bankHold = 0;
+      this.angular.set(0, 0, 0);
+      const groundPitch = canRotate ? clamp(this.pitchAngle, 0, 0.32) : 0;
+      // Positive Euler X pitches +Z nose-down, so a positive nose-up
+      // rotation angle must be applied as a negative X rotation.
+      _euler.set(-groundPitch, this.heading, 0, "YXZ");
+      this.object.quaternion.copy(_q.setFromEuler(_euler));
       // Rotate the nose up with enough speed to lift off again (with a
       // short grace period so a bumpy touchdown does not instantly un-land).
-      const liftoffSpeed = p.minSpeed * 0.85;
-      if (wantRotate && this.time - (this.landedAt || 0) > 0.8 && this.pitchAngle > 0.12 && this.speed > liftoffSpeed) {
+      if (canRotate && this.time - (this.landedAt || 0) > 0.8 && groundPitch > 0.12 && this.speed > liftoffSpeed) {
         this.landed = false;
         if (this.isPlayer) this.game.hud.message("起飞", "已离开跑道", "info", 1200);
       }
@@ -899,6 +912,8 @@ export class Plane extends Vehicle {
         this.landedAt = this.time;
         this.position.y = groundNow + clearance;
         this.speed *= 0.92;
+        const landedForward = this.forward(new THREE.Vector3());
+        this.heading = Math.atan2(landedForward.x, landedForward.z);
         this.angular.set(0, 0, 0);
         if (this.isPlayer && this.landNotice <= 0) {
           this.landNotice = 3;
@@ -1426,9 +1441,12 @@ export class Plane extends Vehicle {
     this.lastAttacker = source;
     if (res.damage > 0) {
       this.game.effects.impact(this.getCenter(new THREE.Vector3()), new THREE.Vector3(0, 1, 0), "ground");
-      this._ensureAirframeParts();
-      if (this.airframeParts) {
-        if (!res.destroyed && res.damage >= 10) {
+      // A fatal hit will sever everything from _updateCrash a few milliseconds
+      // later. Building/cutting the whole airframe here would block the kill
+      // notification behind that geometry work, so leave it to the crash step.
+      if (!res.destroyed) {
+        this._ensureAirframeParts();
+        if (this.airframeParts && res.damage >= 10) {
           if (Math.random() < 0.75) this._severPart(Math.random() < 0.5 ? "wingLeft" : "wingRight");
           if (Math.random() < 0.55) this._severPart("tail");
         }
@@ -1665,7 +1683,11 @@ export class Plane extends Vehicle {
     else if (local.z < -2.4) zone = "tail";
     const damage = Math.max(projectile.damage, 8);
     const result = this.damage.applyPenetration(zone, damage, projectile.owner);
-    try { this._severFromHit(zone, local, damage); } catch (err) { console.warn("[IRON THUNDER] sever failed:", err); }
+    // On a fatal hit, defer the heavy airframe cut to the crash step so the
+    // kill prompt is not blocked behind it.
+    if (!result.destroyed) {
+      try { this._severFromHit(zone, local, damage); } catch (err) { console.warn("[IRON THUNDER] sever failed:", err); }
+    }
     this.game.effects.impact(worldPoint, worldDir.clone().negate(), "metal");
     this.game.effects.sparks(worldPoint, 6, 0xffd28a);
     this.game.audio.hit(true);
