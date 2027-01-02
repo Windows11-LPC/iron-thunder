@@ -331,9 +331,10 @@ export class Game {
         });
       }
     }
-    if (this.sea) {
-      // 2v2 carrier duel: the player gets one J-16 wingman so the naval
-      // theatre is not a solo ace-vs-pair fight.
+    const airBattle = this.sea || ((this.def.type === "plane" || this.def.type === "spaag") && this.def.missileLoadout !== null);
+    if (airBattle) {
+      // Friendly wingman in both air theatres: sea gets the 2v2 carrier duel,
+      // land fighters/SPAAG also get a J-16 so the player is not a lone ace.
       const wingman = {
         team: "blue",
         defId: "j16",
@@ -349,7 +350,7 @@ export class Game {
       this.botRecords.push(wingman);
       this._spawnBot(wingman);
     }
-    if (this.sea || ((this.def.type === "plane" || this.def.type === "spaag") && this.def.missileLoadout !== null)) {
+    if (airBattle) {
       for (let i = 0; i < 2; i++) {
         const record = {
           team: "red",
@@ -384,12 +385,28 @@ export class Game {
           s.z + record.index * 70
         );
       } else {
-        s = MAP.airSpawns[record.team];
-        pos = new THREE.Vector3(
-          s.x + (record.index - (record.count - 1) / 2) * 32,
-          s.y + record.index * 18,
-          s.z
-        );
+        if (record.team === "blue") {
+          // Land wingman starts airborne ahead of the blue runway and escorts
+          // the player instead of sitting 25 km away with the red CAP.
+          s = {
+            x: MAP.spawns.blue.x - 70,
+            y: 180,
+            z: MAP.spawns.blue.z + 235,
+            heading: 0
+          };
+          pos = new THREE.Vector3(
+            s.x + (record.index - (record.count - 1) / 2) * 36,
+            s.y + record.index * 18,
+            s.z + record.index * 50
+          );
+        } else {
+          s = MAP.airSpawns[record.team];
+          pos = new THREE.Vector3(
+            s.x + (record.index - (record.count - 1) / 2) * 32,
+            s.y + record.index * 18,
+            s.z
+          );
+        }
       }
       const plane = new Plane(this, def, record.team, {
         position: pos,
@@ -450,7 +467,12 @@ export class Game {
     if (this.sea) {
       this.hud.message("航母出击", "按住 W 滑跑 · 拉杆离地 · 僚机-1 已升空 · 击落两架敌机", "info", 5600);
     } else if (this.def.type === "plane") {
-      this.hud.message("跑道起飞", "按住 W 加满油门滑跑 · 鼠标向上拉杆离地 · 升空后迎敌", "info", 5600);
+      const hasWing = this.botRecords.some(r => r.air && r.team === "blue");
+      this.hud.message("跑道起飞",
+        `按住 W 加满油门滑跑 · 鼠标向上拉杆离地 · ${hasWing ? "僚机-1 已升空 · " : ""}升空后迎敌`,
+        "info", 5600);
+    } else if (this.def.type === "spaag" && this.botRecords.some(r => r.air && r.team === "blue")) {
+      this.hud.message("战斗开始", "占领并控制 A 点 · 僚机-1 已升空", "info", 4600);
     } else {
       this.hud.message("战斗开始", "占领并控制 A 点 · 消耗敌方票数", "info", 3800);
     }

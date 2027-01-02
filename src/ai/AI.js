@@ -235,31 +235,57 @@ export class JetAI {
     this.missileCooldown = randomRange(9, 16);
     this.flareCooldown = 0;
     this.pullUp = 0;
+    this.escortOrbit = Math.random() * Math.PI * 2;
+    this.escortEngaged = false;
   }
 
   update(dt) {
     const p = this.plane;
     if (!p.alive) return;
+    const game = this.game;
+    const player = game.player;
+    const sea = game.mode === "sea";
+    // Nearest relevant hostile aircraft. In the land theatre the red fighters
+    // also see the new blue wingman; a player in an SPAA remains a valid target.
     let target = null;
-    if (this.game.mode === "sea") {
-      // Air-to-air theatre with wingmen on both sides: pick the nearest live
-      // hostile aircraft instead of always hunting the human player.
-      let nearest = Infinity;
-      for (const v of this.game.vehicles) {
-        if (!v.alive || v.team === p.team || v.def.type !== "plane") continue;
-        const d = p.position.distanceToSquared(v.position);
-        if (d < nearest) { nearest = d; target = v; }
-      }
-    } else {
-      const playerIsAir = this.game.player?.alive && (this.game.player.def.type === "plane" || this.game.player.def.type === "spaag");
-      target = playerIsAir ? this.game.player : null;
+    let nearest = Infinity;
+    for (const v of game.vehicles) {
+      if (!v.alive || v.team === p.team) continue;
+      const playerSpaag = v === player && !sea && v.def.type === "spaag";
+      if (v.def.type !== "plane" && !playerSpaag) continue;
+      const d = p.position.distanceToSquared(v.position);
+      if (d < nearest) { nearest = d; target = v; }
     }
     this.target = target;
     const desired = new THREE.Vector3();
-    let dist = Infinity;
+    const dist = target ? p.position.distanceTo(target.position) : Infinity;
+    // A friendly AI wingman holds station around the player until an enemy
+    // comes within engagement range, instead of abandoning the player on
+    // spawn. This matters most in the land theatre where enemies start 25 km out.
+    const wingman = p.team === "blue" && player && p !== player;
+    const engageRange = sea ? 2400 : 6000;
+    let escorting = false;
+    if (wingman) {
+      if (target && dist <= engageRange) this.escortEngaged = true;
+      else if (!target || dist > engageRange * 1.45) this.escortEngaged = false;
+      escorting = !this.escortEngaged && !!player.alive;
+    } else {
+      this.escortEngaged = false;
+    }
 
-    if (target) {
-      dist = p.position.distanceTo(target.position);
+    if (escorting) {
+      this.escortOrbit = (this.escortOrbit ?? this.orbit) + dt * (sea ? 0.42 : 0.36);
+      const radius = sea ? 500 : 520;
+      const base = player.position;
+      const ground = game.world.heightAt(base.x, base.z);
+      const alt = Math.max(ground + (sea ? 300 : 180) + 45, base.y + 140);
+      desired.set(
+        base.x + Math.sin(this.escortOrbit) * radius,
+        alt,
+        base.z + Math.cos(this.escortOrbit) * radius
+      );
+      p.aimPoint = null;
+    } else if (target) {
       if (dist > 480) {
         desired.copy(target.position);
       } else if (dist < 130) {
@@ -279,7 +305,7 @@ export class JetAI {
     // The land battle keeps CAP close to the village; the naval battle gives
     // the fighters the whole open-sea operations area to chase the player.
     const leash = this.game.mode === "sea" ? 6000 : 230;
-    if (Math.hypot(p.position.x, p.position.z) > leash) {
+    if (!wingman && Math.hypot(p.position.x, p.position.z) > leash) {
       desired.set(-p.position.x * 0.5, this.game.mode === "sea" ? 1200 : 130, -p.position.z * 0.5);
     }
 
@@ -289,7 +315,6 @@ export class JetAI {
     // Look along the current ground track for rising terrain too, and keep a
     // multi-second time-to-impact margin; once triggered, level the wings and
     // climb for at least a second before resuming the attack.
-    const sea = this.game.mode === "sea";
     const vh = Math.hypot(p.velocity?.x || 0, p.velocity?.z || 0);
     const aheadX = vh > 1 ? p.velocity.x / vh : 0;
     const aheadZ = vh > 1 ? p.velocity.z / vh : 0;
@@ -326,7 +351,7 @@ export class JetAI {
     const aim = Math.max(Math.abs(local.x), Math.abs(local.y));
     this.burst -= dt;
     this.fireCooldown -= dt;
-    const aligned = !pulling && target && dist < 620 && aim < 0.025 + (1 - this.skill) * 0.012;
+    const aligned = !pulling && !escorting && target && dist < 620 && aim < 0.025 + (1 - this.skill) * 0.012;
     if (aligned && this.burst <= 0 && this.fireCooldown <= 0) {
       this.burst = 0.24;
       this.fireCooldown = randomRange(2.0, 3.2);
@@ -357,9 +382,24 @@ export class JetAI {
       }
     }
 
+    let throttleDelta = 0;
+    if (wingman) {
+      if (escorting) {
+        // Match the player's rough speed while circling, so the wingman does
+        // not blow past a slow player on the runway or fall behind in cruise.
+        const want = clamp((player.speed || 0) + 35, 150, p.def.plane.maxSpeed * 0.98);
+        throttleDelta = clamp((want - p.speed) / 45, -1, 1);
+      } else {
+        // Restore military cruise after an escort phase.
+        const cruise = p.def.plane.throttle;
+        if (p.throttle < cruise - 0.04) throttleDelta = 1;
+        else if (p.throttle > cruise + 0.08) throttleDelta = -1;
+      }
+    }
+
     p.update(dt, {
       pitch, roll, yaw,
-      throttleDelta: 0,
+      throttleDelta,
       fire: !!canShoot,
       bomb: false,
       fireMissile: false
