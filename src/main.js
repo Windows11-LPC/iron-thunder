@@ -246,6 +246,10 @@ requestAnimationFrame(() => {
 
 window.addEventListener("keydown", (e) => {
   if (e.code === "Enter" && hangarScreen.classList.contains("active") && !starting) {
+    if (hangar.mode === "sea" && hangar.def?.type !== "plane") {
+      hangar._toast?.("海战仅限战机 · 请选择飞机");
+      return;
+    }
     startBattle(hangar.selectedId, null, hangar.mode);
   }
 });
