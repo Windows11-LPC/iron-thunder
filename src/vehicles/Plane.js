@@ -40,12 +40,16 @@ export class Plane extends Vehicle {
     this.object.rotation.set(0, this.heading, 0);
     this.object.position.y = options.position?.y ?? 110;
 
-    this.speed = options.speed ?? 135;
+    // A parked aircraft (runway / carrier deck) starts with the engine at
+    // idle and no ground speed; W spools up, releases the brakes and rolls.
+    this.landed = !!options.landed;
+    this.landedAt = options.landedAt ?? -10;
+    this.speed = options.speed ?? (this.landed ? 0 : 135);
     // World-downward velocity not already supplied by the nose direction (m/s).
     // Gravity accelerates it; aerodynamic lift and vertical drag oppose it.
     this.sinkRate = 0;
     this.engineOut = false;
-    this.throttle = def.plane.throttle;
+    this.throttle = options.throttle ?? (this.landed ? 0.05 : def.plane.throttle);
     this.angular = new THREE.Vector3();
     this.ctrlPitch = 0;
     this.ctrlRoll = 0;
@@ -69,7 +73,6 @@ export class Plane extends Vehicle {
     this.agl = 999;
     this.groundWarning = false;
     this.groundDanger = false;
-    this.landed = false;
     this.landNotice = 0;
     this.pullUpTimer = 0;
     this.guideDir = null;
@@ -604,8 +607,13 @@ export class Plane extends Vehicle {
     const ground = this.game.world.heightAt(this.position.x, this.position.z);
     this.agl = this.position.y - ground;
     const sinkRate = Math.max(0, -_forward.y * this.speed + this.sinkRate);
+    const notClimbing = _forward.y < 0.04;
+    const overOpenWater = this.game.world.isWaterAt?.(this.position.x, this.position.z) ?? false;
     this.groundWarning = false;
-    if (upY > 0.2 && this.agl < 180 && (sinkRate > 20 || this.agl < 70)) {
+    // A parked / taxiing aircraft is supposed to be on the ground; only warn
+    // the pilot about actual terrain once airborne and not in a healthy climb.
+    // Low passes over open water are intentional in the naval theatre.
+    if (!this.landed && !overOpenWater && upY > 0.2 && this.agl < 180 && notClimbing && (sinkRate > 20 || this.agl < 70)) {
       this.groundWarning = this.agl < 85 || sinkRate > 55;
       this.groundDanger = this.agl < 28 || (this.agl < 70 && sinkRate > 45);
     } else {
@@ -838,6 +846,13 @@ export class Plane extends Vehicle {
     const groundNow = this.game.world.heightAt(this.position.x, this.position.z);
     const sink = Math.max(0, -_forward.y * this.speed + this.sinkRate);
 
+    // Rolling off a raised deck (e.g. the carrier bow) must be a fall, not a
+    // teleport down onto the water height field.
+    if (this.landed && groundNow + clearance < this.position.y - 0.6) {
+      this.landed = false;
+      this.landedAt = this.time;
+    }
+
     if (this.landed) {
       this.position.y = groundNow + clearance;
       // Level the airframe out along the ground while taxiing.  Once the jet
@@ -864,7 +879,8 @@ export class Plane extends Vehicle {
     } else if (this.position.y < groundNow + clearance) {
       const level = Math.abs(this.pitchAngle) < 0.22 && Math.abs(this.bankAngle) < 0.4;
       const soft = sink < 7;
-      if (level && soft && this.speed < 125) {
+      const overWater = this.game.world.isWaterAt?.(this.position.x, this.position.z) ?? false;
+      if (level && soft && this.speed < 125 && !overWater) {
         // Touchdown: settle onto the ground instead of exploding.
         this.landed = true;
         this.landedAt = this.time;

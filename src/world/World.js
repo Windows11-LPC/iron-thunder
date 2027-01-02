@@ -3,6 +3,7 @@ import { MAP } from "../data/vehicles.js";
 import { mulberry32, clamp, smoothstep, lerp, TAU } from "../core/Utils.js";
 import { addScenery } from "./Scenery.js";
 import { addSkyClouds } from "./SkyClouds.js";
+import { addOcean, addCarrier } from "./Carrier.js";
 import { createSkyEnvironment } from "../core/SkyEnvironment.js";
 
 const SIZE = MAP.size;
@@ -95,8 +96,14 @@ function makeCloudTexture() {
 }
 
 export class World {
-  constructor(scene) {
+  constructor(scene, options = {}) {
     this.scene = scene;
+    this.mode = options.mode === "sea" ? "sea" : "land";
+    this.sea = this.mode === "sea";
+    this.runway = null;
+    this.carrier = null;
+    this.ocean = null;
+    this.oceanMap = null;
     this.time = 0;
     this.obstacles = [];
     this.roadPoints = [];
@@ -120,6 +127,28 @@ export class World {
       this.scene.environment = createSkyEnvironment();
       this.scene.environmentIntensity = 0.85;
     } catch (err) { console.warn("[IRON THUNDER] sky environment failed:", err); }
+    if (this.sea) {
+      // Open water, a stationary carrier and the shared sky. No land, roads,
+      // village, capture point, scenery or ground-spawn airfield.
+      const ocean = addOcean(this.scene);
+      this.ocean = ocean.mesh;
+      this.oceanMap = ocean.map;
+      this.carrier = addCarrier(this.scene);
+      this.runway = this.carrier.runway;
+      this.outposts = [];
+      this._buildClouds();
+      try { addSkyClouds(this.scene); } catch (err) { console.warn("[IRON THUNDER] volumetric sky clouds failed:", err); }
+      return;
+    }
+    // Long land runway starting close to the old blue airfield. It is also
+    // levelled in heightAt() so every aircraft can complete a full ground roll.
+    this.runway = {
+      x: MAP.spawns.blue.x - 45,
+      z: MAP.spawns.blue.z - 145,
+      heading: 0,
+      length: 300,
+      width: 24
+    };
     this._buildTerrain();
     this._buildRoads();
     this._buildVegetation();
@@ -135,6 +164,11 @@ export class World {
 
   /* ------------------------------ terrain ------------------------------ */
   heightAt(x, z) {
+    if (this.sea) {
+      const c = this.carrier;
+      if (c && Math.abs(x - c.x) <= c.halfWidth && Math.abs(z - c.z) <= c.halfLength) return c.deckY;
+      return 0;
+    }
     const dist = Math.hypot(x - MAP.cap.x, z - MAP.cap.z);
     // Minecraft-ish octave stack: broad plateaus, rolling hills, fine grain.
     const n1 = this.noise(x * 0.0016, z * 0.0016);
@@ -158,14 +192,31 @@ export class World {
       const od = Math.hypot(x - o.x, z - o.z);
       h = lerp(h, 0.6, smoothstep(95, 28, od) * 0.92);
     }
+    // Flatten a long strip under the land runway and its shoulders.
+    if (this.runway) {
+      const r = this.runway;
+      const cx = r.x, cz = r.z + r.length * 0.5;
+      const dx = Math.max(Math.abs(x - cx) - 16, 0);
+      const dz = Math.max(Math.abs(z - cz) - (r.length * 0.5 + 4), 0);
+      h = lerp(h, 0.2, smoothstep(86, 6, Math.hypot(dx, dz)) * 0.99);
+    }
     return h;
   }
 
   normalAt(x, z) {
+    if (this.sea) return new THREE.Vector3(0, 1, 0);
     const e = 0.65;
     const nx = this.heightAt(x - e, z) - this.heightAt(x + e, z);
     const nz = this.heightAt(x, z - e) - this.heightAt(x, z + e);
     return new THREE.Vector3(nx, 2 * e, nz).normalize();
+  }
+
+  /** True only in the naval theatre, outside the carrier's flight deck. */
+  isWaterAt(x, z) {
+    if (!this.sea) return false;
+    const c = this.carrier;
+    if (!c) return true;
+    return !(Math.abs(x - c.x) <= c.halfWidth && Math.abs(z - c.z) <= c.halfLength);
   }
 
   _buildTerrain() {
@@ -762,14 +813,15 @@ export class World {
 
   _buildAirfield() {
     const s = MAP.spawns.blue;
-    const y = this.heightAt(s.x, s.z);
+    const rw = this.runway;
     // Segmented runway that follows the terrain instead of a floating slab.
-    const runwayGeo = new THREE.PlaneGeometry(20, 110, 4, 24);
+    const runwayGeo = new THREE.PlaneGeometry(rw.width, rw.length, 8, 56);
     runwayGeo.rotateX(-Math.PI / 2);
     const rp = runwayGeo.attributes.position;
+    const cz = rw.z + rw.length * 0.5;
     for (let i = 0; i < rp.count; i++) {
-      const wx = s.x - 45 + rp.getX(i);
-      const wz = s.z + 8 + rp.getZ(i);
+      const wx = rw.x + rp.getX(i);
+      const wz = cz + rp.getZ(i);
       rp.setY(i, this.heightAt(wx, wz) + 0.06);
     }
     rp.needsUpdate = true;
@@ -779,21 +831,42 @@ export class World {
       new THREE.MeshStandardMaterial({ color: 0x565a4f, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 })
     );
     this.scene.add(runway);
-    for (let i = 0; i < 8; i++) {
+    // Runway edge lines, threshold bars and the dashed centreline.
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0xb9b8a2 });
+    for (const x of [rw.x - rw.width * 0.5 + 0.75, rw.x + rw.width * 0.5 - 0.75]) {
+      const edge = new THREE.Mesh(new THREE.PlaneGeometry(0.42, rw.length - 4), edgeMat);
+      edge.rotation.x = -Math.PI / 2;
+      edge.position.set(x, this.heightAt(x, cz) + 0.14, cz);
+      this.scene.add(edge);
+    }
+    const bars = 26;
+    for (let i = 0; i < bars; i++) {
       const dash = new THREE.Mesh(
         new THREE.PlaneGeometry(1.2, 4.5),
         new THREE.MeshBasicMaterial({ color: 0xc7c5a9 })
       );
       dash.rotation.x = -Math.PI / 2;
-      dash.position.set(s.x - 45, y + 0.16, s.z - 37 + i * 11);
+      const dz = cz - (bars - 1) * 0.5 * 11 + i * 11;
+      dash.position.set(rw.x, this.heightAt(rw.x, dz) + 0.16, dz);
       this.scene.add(dash);
+    }
+    for (const end of [rw.z + 7, rw.z + rw.length - 7]) {
+      for (let i = -2; i <= 2; i++) {
+        if (i === 0) continue;
+        const stripe = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 10), edgeMat);
+        stripe.rotation.x = -Math.PI / 2;
+        const sx = rw.x + i * 4.1;
+        stripe.position.set(sx, this.heightAt(sx, end) + 0.15, end);
+        this.scene.add(stripe);
+      }
     }
     // Tent / hangar shapes.
     const tentMat = new THREE.MeshStandardMaterial({ color: 0x4d5441, roughness: 1 });
     for (let i = 0; i < 3; i++) {
       const tent = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 4.2, 3.2, 4), tentMat);
       tent.rotation.y = Math.PI / 4;
-      tent.position.set(s.x - 72 + i * 12, y + 1.6, s.z + 32);
+      const tx = s.x - 72 + i * 12, tz = s.z + 32;
+      tent.position.set(tx, this.heightAt(tx, tz) + 1.6, tz);
       tent.scale.set(1.2, 1, 0.7);
       tent.castShadow = true;
       this.scene.add(tent);
@@ -870,6 +943,11 @@ export class World {
 
   update(dt) {
     this.time += dt;
+    if (this.oceanMap) {
+      // Two slowly drifting wave layers keep the water alive at low cost.
+      this.oceanMap.offset.x += dt * 0.0009;
+      this.oceanMap.offset.y += dt * 0.0017;
+    }
     if (this.flag) {
       const pos = this.flag.geometry.attributes.position;
       for (let i = 0; i < pos.count; i++) {
@@ -929,6 +1007,65 @@ export class World {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext("2d");
+    if (this.sea) {
+      // Blue-water chart with a stylised carrier marker at its real position.
+      const grd = ctx.createLinearGradient(0, 0, size, size);
+      grd.addColorStop(0, "#0a2c40");
+      grd.addColorStop(0.5, "#0b3a50");
+      grd.addColorStop(1, "#082639");
+      ctx.fillStyle = grd;
+      ctx.fillRect(0, 0, size, size);
+      const wr = mulberry32(7321);
+      ctx.strokeStyle = "rgba(150,205,220,.055)";
+      ctx.lineWidth = Math.max(1, size / 420);
+      for (let i = 0; i < 90; i++) {
+        const x = wr() * size, y = wr() * size, len = (12 + wr() * 54) * size / 384;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(x + len * 0.5, y - 3, x + len, y);
+        ctx.stroke();
+      }
+      const span = SIZE * 2;
+      const c = this.carrier;
+      if (c) {
+        const cx = (c.x / span + 0.5) * size;
+        const cy = (c.z / span + 0.5) * size;
+        const w = Math.max(8, ((c.halfWidth * 2) / span) * size);
+        const l = Math.max(30, ((c.halfLength * 2) / span) * size);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.fillStyle = "rgba(116,136,145,.96)";
+        ctx.strokeStyle = "rgba(222,231,224,.72)";
+        ctx.lineWidth = 1;
+        ctx.fillRect(-w / 2, -l / 2, w, l);
+        ctx.strokeRect(-w / 2, -l / 2, w, l);
+        ctx.strokeStyle = "rgba(228,235,224,.7)";
+        ctx.beginPath();
+        ctx.moveTo(0, -l / 2 + 3);
+        ctx.lineTo(0, l / 2 - 3);
+        ctx.stroke();
+        // Island (starboard side) and the bow taper.
+        ctx.fillStyle = "rgba(37,48,54,.95)";
+        ctx.fillRect(w * 0.2, -l * 0.23, Math.max(2, w * 0.24), l * 0.2);
+        ctx.fillStyle = "rgba(208,217,79,.9)";
+        ctx.beginPath();
+        ctx.moveTo(0, l / 2 + 5);
+        ctx.lineTo(-w * 0.34, l / 2 - 1);
+        ctx.lineTo(w * 0.34, l / 2 - 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      // Grid.
+      ctx.strokeStyle = "rgba(210,220,225,.08)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 4; i++) {
+        const p = (i / 4) * size;
+        ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, size); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(size, p); ctx.stroke();
+      }
+      return canvas;
+    }
     const img = ctx.createImageData(size, size);
     const span = SIZE * 2;
     const scale = span / size;

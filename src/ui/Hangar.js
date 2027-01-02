@@ -49,6 +49,16 @@ export class Hangar {
     this.onDeploy = onDeploy;
     this.vehicles = VEHICLES;
     this.selectedId = VEHICLES[0].id;
+    this.mode = "land";
+    try {
+      if (localStorage.getItem("iron-thunder.battleMode") === "sea") this.mode = "sea";
+    } catch {}
+    // A saved naval mode has no ground vehicles available; start on the first
+    // aircraft instead of a disabled tank card.
+    if (this.mode === "sea") {
+      const plane = VEHICLES.find(v => v.type === "plane");
+      if (plane) this.selectedId = plane.id;
+    }
     this.loadouts = new Map();
     this._initModelSettings();
     this.rotation = -0.55;
@@ -198,11 +208,14 @@ export class Hangar {
   }
 
   _bind() {
+    document.querySelectorAll("[data-battle-mode]").forEach(btn => {
+      btn.addEventListener("click", () => this._setBattleMode(btn.dataset.battleMode));
+    });
     document.getElementById("deploy-btn").addEventListener("click", () => {
-      if (this.deploying) return;
+      if (this.deploying || (this.mode === "sea" && this.def?.type !== "plane")) return;
       this.deploying = true;
       this.closeLoadoutEditor?.();
-      this.onDeploy?.(this.selectedId, this.loadouts.get(this.selectedId));
+      this.onDeploy?.(this.selectedId, this.loadouts.get(this.selectedId), this.mode);
       setTimeout(() => this.deploying = false, 800);
     });
 
@@ -254,6 +267,52 @@ export class Hangar {
     this._toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
   }
 
+  _setBattleMode(mode) {
+    const next = mode === "sea" ? "sea" : "land";
+    if (this.mode === next) return;
+    this.mode = next;
+    try { localStorage.setItem("iron-thunder.battleMode", next); } catch {}
+    this._updateBattleModeUi();
+    this._toast(next === "sea"
+      ? "海上模式 · 航母甲板滑跑起飞（仅限战机）"
+      : "陆地模式 · 机场跑道滑跑起飞");
+  }
+
+  _updateBattleModeUi() {
+    const def = this.def;
+    if (!def) return;
+    const sea = this.mode === "sea";
+    const plane = def.type === "plane";
+    document.querySelectorAll("[data-battle-mode]").forEach(btn => {
+      const active = btn.dataset.battleMode === this.mode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    const modeText = document.getElementById("hangar-mode");
+    if (modeText) {
+      modeText.textContent = sea
+        ? (plane ? "海战 · 航母舰载机" : "海战 · 仅限战机")
+        : (plane ? "空战 · 跑道起飞" : "陆战 · 遭遇战");
+    }
+    const mapTag = document.getElementById("map-tag");
+    if (mapTag) mapTag.textContent = sea ? "海域：西太平洋 · 航母编队" : "地图：白俄罗斯 · 河湾前哨";
+    const btn = document.getElementById("deploy-btn");
+    const label = document.getElementById("deploy-label");
+    const disabled = sea && !plane;
+    if (btn) {
+      btn.disabled = disabled;
+      btn.classList.toggle("disabled", disabled);
+    }
+    if (label) {
+      label.textContent = disabled ? "海战仅限战机"
+        : sea ? "航母出击" : plane ? "跑道起飞" : "加入战斗";
+    }
+    const sub = btn?.querySelector(".deploy-sub");
+    if (sub) {
+      sub.textContent = disabled ? "SELECT AIRCRAFT" : sea ? "CARRIER LAUNCH" : plane ? "RUNWAY TAKEOFF" : "ENTER BATTLE";
+    }
+  }
+
   select(id, initial = false) {
     const def = this.vehicles.find(v => v.id === id) || this.vehicles[0];
     this.selectedId = def.id;
@@ -265,7 +324,6 @@ export class Hangar {
     }
 
     // Detail panel.
-    document.getElementById("hangar-mode").textContent = def.type === "plane" ? "空战 · 近距支援" : "陆战 · 遭遇战";
     document.getElementById("hangar-nation").textContent = def.nation;
     document.getElementById("hangar-br").textContent = `BR ${def.br}`;
     document.getElementById("hangar-name").textContent = def.name;
@@ -274,7 +332,7 @@ export class Hangar {
     document.getElementById("hangar-desc").textContent = def.desc;
     this._renderHardpoints(def);
     this._updateLoadoutText(def);
-    document.getElementById("deploy-label").textContent = def.type === "plane" ? "加入空战" : "加入战斗";
+    this._updateBattleModeUi();
 
     const set = (id, val) => {
       const el = document.getElementById(id);

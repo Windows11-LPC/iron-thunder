@@ -96,7 +96,8 @@ export class Input {
       return;
     }
     try {
-      el.requestPointerLock();
+      const lock = el.requestPointerLock();
+      lock?.catch?.(() => {});
     } catch {}
   }
 

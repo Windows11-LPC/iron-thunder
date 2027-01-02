@@ -25,9 +25,13 @@ function dampVec(current, target, lambda, dt) {
 }
 
 export class Game {
-  constructor({ canvas, hud, def, onExit, net = null, netVehicle = null }) {
+  constructor({ canvas, hud, def, onExit, net = null, netVehicle = null, mode = "land" }) {
     this.net = net;
     this.netVehicle = netVehicle;
+    // The naval theatre is an aircraft-only mission. A ground vehicle request
+    // falls back to the land battle instead of spawning a tank in the sea.
+    this.mode = mode === "sea" && def.type === "plane" ? "sea" : "land";
+    this.sea = this.mode === "sea";
     this.netPeers = new Map();   // id -> { mesh, name, last }
     this.canvas = canvas;
     this.hud = hud;
@@ -40,7 +44,7 @@ export class Game {
     this.time = 0;
     this.elapsed = 0;
     this.timeLeft = MAP.timeLimit;
-    this.mapBoundary = MAP.boundary ?? MAP.size * 0.44;
+    this.mapBoundary = this.sea ? 7000 : (MAP.boundary ?? MAP.size * 0.44);
     this.projectiles = [];
     this.missiles = [];
     this.nukes = [];
@@ -55,8 +59,8 @@ export class Game {
     const nukeCostParam = Number(new URLSearchParams(location.search).get("nukecost"));
     this.NUKE_COST = Number.isFinite(nukeCostParam) && nukeCostParam > 0 ? nukeCostParam : 1500;
     this.teams = {
-      blue: { tickets: 1000 },
-      red: { tickets: 1000 }
+      blue: { tickets: this.sea ? 130 : 1000 },
+      red: { tickets: this.sea ? 130 : 1000 }
     };
     this.capture = {
       control: 0,
@@ -106,7 +110,7 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.1, 14000);
     this.camera.position.set(0, 8, -10);
 
-    this.world = new World(this.scene);
+    this.world = new World(this.scene, { mode: this.mode });
     this.effects = new Effects(this.scene);
     this.audio = new AudioManager();
     try { this.audio.init(); } catch {}
@@ -120,7 +124,7 @@ export class Game {
       onRespawn: () => this.requestRespawn()
     };
     this.hud.resetForBattle();
-    this.hud.setMode(def);
+    this.hud.setMode(def, this.mode);
     this.hud.hideOverlays();
     this.hud.show();
     this.hud.setMinimapBackground(this.world.createMinimapBackground(512));
@@ -205,11 +209,21 @@ export class Game {
   _spawnPlayer(initial = false) {
     if (this.player && this.player.alive) return;
     const def = this.def;
-    let position, heading;
+    let position, heading, parked = false;
     if (def.type === "plane") {
-      const s = MAP.airSpawns.blue;
-      position = new THREE.Vector3(s.x + randomRange(-8, 8), s.y, s.z + randomRange(-10, 10));
-      heading = s.heading;
+      const rw = this.world?.runway;
+      if (rw) {
+        // Both theatres now start on the ground: a land runway or the carrier
+        // deck. The pilot holds the brakes until W spools up the engine.
+        const clearance = clamp((def.plane.length || 10) * 0.14, 1.2, 3.2);
+        position = new THREE.Vector3(rw.x, this.world.heightAt(rw.x, rw.z) + clearance, rw.z);
+        heading = rw.heading ?? 0;
+        parked = true;
+      } else {
+        const s = MAP.airSpawns.blue;
+        position = new THREE.Vector3(s.x + randomRange(-8, 8), s.y, s.z + randomRange(-10, 10));
+        heading = s.heading;
+      }
     } else {
       const s = MAP.spawns.blue;
       position = new THREE.Vector3(s.x - 30 + randomRange(-5, 5), 0, s.z + 8 + randomRange(-4, 4));
@@ -217,13 +231,21 @@ export class Game {
       heading = 0;
     }
     const playerClass = def.type === "plane" ? Plane : def.type === "spaag" ? Spaag : Tank;
-    this.player = new playerClass(this, def, "blue", {
+    const options = {
       isPlayer: true,
       position,
       heading,
       name: "你",
       instantReload: true
-    });
+    };
+    if (parked) {
+      options.landed = true;
+      options.speed = 0;
+      options.throttle = 0.05;
+      options.landedAt = -10;
+    }
+    this.player = new playerClass(this, def, "blue", options);
+    if (parked) this.player.rearmFlag = true;
     if (def.type === "plane") {
       this.planeGuideYaw = heading;
       this.planeGuidePitch = 0;
@@ -254,9 +276,7 @@ export class Game {
     this.deathOrbitStart = 0;
     this.deathInfo = null;
     this.hud.hideDeath();
-    this.hud.setMode(def);
-    this.hud.setWarning(null);
-    this.hud.setMode(def);
+    this.hud.setMode(def, this.mode);
     this.hud.setWarning(null);
     this.gunPrediction = null;
     this.aimAssistTarget = null;
@@ -290,25 +310,28 @@ export class Game {
       red: [...BOT_NAMES.red]
     };
     let blueIndex = 0, redIndex = 0;
-    for (const team of ["blue", "red"]) {
-      const lineup = BOT_LINEUP[team];
-      lineup.forEach((entry, i) => {
-        const record = {
-          team,
-          defId: entry.vehicle,
-          skill: entry.skill,
-          name: names[team][(team === "blue" ? blueIndex++ : redIndex++) % names[team].length],
-          index: i,
-          count: lineup.length,
-          vehicle: null,
-          ai: null,
-          respawnAt: 0
-        };
-        this.botRecords.push(record);
-        this._spawnBot(record);
-      });
+    // The carrier battle is purely air-to-air: no tanks, SAMs or AA guns.
+    if (!this.sea) {
+      for (const team of ["blue", "red"]) {
+        const lineup = BOT_LINEUP[team];
+        lineup.forEach((entry, i) => {
+          const record = {
+            team,
+            defId: entry.vehicle,
+            skill: entry.skill,
+            name: names[team][(team === "blue" ? blueIndex++ : redIndex++) % names[team].length],
+            index: i,
+            count: lineup.length,
+            vehicle: null,
+            ai: null,
+            respawnAt: 0
+          };
+          this.botRecords.push(record);
+          this._spawnBot(record);
+        });
+      }
     }
-    if ((this.def.type === "plane" || this.def.type === "spaag") && this.def.missileLoadout !== null) {
+    if (this.sea || ((this.def.type === "plane" || this.def.type === "spaag") && this.def.missileLoadout !== null)) {
       for (let i = 0; i < 2; i++) {
         const record = {
           team: "red",
@@ -332,12 +355,24 @@ export class Game {
     if (this.ended || this.teams[record.team].tickets <= 0) return;
     const def = getVehicle(record.defId);
     if (def.type === "plane") {
-      const s = MAP.airSpawns[record.team];
-      const pos = new THREE.Vector3(
-        s.x + (record.index - (record.count - 1) / 2) * 32,
-        s.y + record.index * 18,
-        s.z
-      );
+      let s, pos;
+      if (this.sea) {
+        s = record.team === "blue"
+          ? { x: -260, y: 1500, z: 1300, heading: 0 }
+          : { x: 280, y: 1500, z: 3200, heading: Math.PI };
+        pos = new THREE.Vector3(
+          s.x + (record.index - (record.count - 1) / 2) * 42,
+          s.y + record.index * 18,
+          s.z + record.index * 70
+        );
+      } else {
+        s = MAP.airSpawns[record.team];
+        pos = new THREE.Vector3(
+          s.x + (record.index - (record.count - 1) / 2) * 32,
+          s.y + record.index * 18,
+          s.z
+        );
+      }
       const plane = new Plane(this, def, record.team, {
         position: pos,
         heading: s.heading,
@@ -365,6 +400,7 @@ export class Game {
   }
 
   _spawnAA() {
+    if (this.sea) return;
     const positions = [
       [36, 88], [-48, 74], [12, 146], [-30, 44]
     ];
@@ -393,7 +429,13 @@ export class Game {
     if (this.started) return;
     this.started = true;
     this.audio.unlock();
-    this.hud.message("战斗开始", "占领并控制 A 点 · 消耗敌方票数", "info", 3800);
+    if (this.sea) {
+      this.hud.message("航母出击", "按住 W 加满油门滑跑 · 鼠标向上拉杆离地 · 击落两架敌机", "info", 5600);
+    } else if (this.def.type === "plane") {
+      this.hud.message("跑道起飞", "按住 W 加满油门滑跑 · 鼠标向上拉杆离地 · 升空后迎敌", "info", 5600);
+    } else {
+      this.hud.message("战斗开始", "占领并控制 A 点 · 消耗敌方票数", "info", 3800);
+    }
     this.hud.setCamera(this.camera, window.innerWidth, window.innerHeight);
   }
 
@@ -1339,6 +1381,7 @@ export class Game {
 
   /* ------------------------------ capture ------------------------------- */
   _updateCapture(dt) {
+    if (this.sea) return;
     const cap = MAP.cap;
     let blueIn = 0, redIn = 0;
     for (const v of this.vehicles) {
@@ -1449,15 +1492,25 @@ export class Game {
       p.alive = false;
       p.isPlayer = false;
       const def = getVehicle("q5");
-      const s = MAP.airSpawns.blue;
-      const pos = new THREE.Vector3(s.x + randomRange(-6, 6), s.y, s.z + randomRange(-8, 8));
-      const plane = new Plane(this, def, "blue", {
+      const rw = this.world.runway;
+      const s = rw || MAP.airSpawns.blue;
+      const pos = rw
+        ? new THREE.Vector3(rw.x, this.world.heightAt(rw.x, rw.z) + clamp((def.plane.length || 10) * 0.14, 1.2, 3.2), rw.z)
+        : new THREE.Vector3(s.x + randomRange(-6, 6), s.y, s.z + randomRange(-8, 8));
+      const opts = {
         isPlayer: true,
         position: pos,
         heading: s.heading,
         name: p.name,
         instantReload: true
-      });
+      };
+      if (rw) {
+        opts.landed = true;
+        opts.speed = 0;
+        opts.throttle = 0.05;
+        opts.landedAt = -10;
+      }
+      const plane = new Plane(this, def, "blue", opts);
       this.def = def;
       this.player = plane;
       plane.isPlayer = true;
@@ -1475,7 +1528,7 @@ export class Game {
       this.playerWaiting = false;
       this.playerRespawnTimer = 0;
       this.playerRespawnHold = 0;
-      this.hud.setMode(def);
+      this.hud.setMode(def, this.mode);
       this.hud.setWarning(null);
       this.hud.setNukePrompt(false);
       this.hud.message("换乘强五D", "Space 投放战术核弹 · 投完立刻脱离", "warn", 3200);
@@ -1517,13 +1570,18 @@ export class Game {
     const p = this.player;
     if (!p || p.def.type !== "plane") return;
     if (!p.alive || !p.landed) { p.rearmFlag = false; return; }
+    const rw = this.world.runway;
     const base = MAP.spawns[p.team];
-    const dist = Math.hypot(p.position.x - (base.x - 45), p.position.z - (base.z + 8));
-    p.atBase = dist < 130;
+    const baseX = rw ? rw.x : base.x - 45;
+    const baseZ = rw ? rw.z + rw.length * 0.5 : base.z + 8;
+    const dist = Math.hypot(p.position.x - baseX, p.position.z - baseZ);
+    // The whole runway re-arms on land; any landing back on the carrier deck
+    // does the same at sea (the only surface an aircraft can touch down on).
+    p.atBase = this.sea ? true : dist < (rw ? rw.length * 0.5 + 12 : 130);
     if (!p.atBase) {
       if (p.isPlayer && !p.baseHinted) {
         p.baseHinted = true;
-        this.hud.message("已着陆", "请滑行到指挥点补给（小地图蓝圈）", "info", 2600);
+        this.hud.message("已着陆", "请滑行到跑道中心线区域补给（小地图蓝圈）", "info", 2600);
       }
       return;
     }

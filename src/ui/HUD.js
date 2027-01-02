@@ -78,13 +78,18 @@ export class HUD {
     });
   }
 
-  setMode(def) {
+  setMode(def, battleMode = "land") {
     this.vehicleDef = def;
     this.planeMode = def.type === "plane";
+    this.battleMode = battleMode === "sea" ? "sea" : "land";
+    const sea = this.battleMode === "sea";
     this.impactMarker?.classList.add("hidden");
     this.root.classList.toggle("plane-mode", this.planeMode);
     this.root.classList.toggle("tank-mode", !this.planeMode);
-    $("battle-mode-label").textContent = this.planeMode ? "联合作战 · 近距空中支援" : "联合作战 · 占领 A 点";
+    $("battle-mode-label").textContent = sea
+      ? "海战 · 航母出击"
+      : this.planeMode ? "联合作战 · 跑道起飞" : "联合作战 · 占领 A 点";
+    if (this.capLabel) this.capLabel.textContent = sea ? "击落敌机" : "争夺据点 A";
     $("help-tank").style.display = this.planeMode ? "none" : "";
     $("help-plane").style.display = this.planeMode ? "" : "none";
     document.querySelectorAll(".plane-mode-content").forEach(el => el.classList.toggle("hidden", !this.planeMode));
@@ -156,24 +161,38 @@ export class HUD {
     this.redTickets.textContent = Math.ceil(game.teams.red.tickets);
     this.timer.textContent = formatTime(game.timeLeft);
 
-    const control = game.capture.control;
-    const mag = Math.abs(control);
-    this.capFill.style.width = `${(mag / 2).toFixed(1)}%`;
-    this.capFill.style.left = control >= 0 ? "50%" : `${50 - mag / 2}%`;
-    const owningTeam = game.capture.owner;
-    const blueIn = game.capture.blueIn;
-    const redIn = game.capture.redIn;
-    let status = "未占领";
-    if (blueIn && redIn) status = "争夺中";
-    else if (owningTeam === "blue" && redIn > 0) status = "红队占领中";
-    else if (owningTeam === "red" && blueIn > 0) status = "蓝队占领中";
-    else if (owningTeam === "blue") status = "蓝队已占领";
-    else if (owningTeam === "red") status = "红队已占领";
-    else if (control > 1) status = "蓝队占领中";
-    else if (control < -1) status = "红队占领中";
-    this.capStatus.textContent = status;
-    this.capStatus.style.color = control < -1 || (redIn > 0 && !blueIn) ? "#d58a7d" : control > 1 ? "#cbd77a" : "";
-    this.capFill.classList.toggle("red", control < 0 || (redIn > 0 && blueIn === 0));
+    if (this.battleMode === "sea") {
+      // Repurpose the objective bar as a "two bandits down" mission counter.
+      const total = 2;
+      // Each Su-35 costs 65 of the 130 red tickets; respawns do not roll the
+      // mission progress back.
+      const remaining = Math.ceil(clamp(game.teams.red.tickets, 0, 130) / 65);
+      const downed = clamp(total - remaining, 0, total);
+      this.capFill.style.left = "0%";
+      this.capFill.style.width = `${(downed / total) * 100}%`;
+      this.capFill.classList.remove("red");
+      this.capStatus.style.color = remaining === 0 ? "#cbd77a" : "";
+      this.capStatus.textContent = remaining ? `剩余 ${remaining} 架 Su-35` : "空域已肃清";
+    } else {
+      const control = game.capture.control;
+      const mag = Math.abs(control);
+      this.capFill.style.width = `${(mag / 2).toFixed(1)}%`;
+      this.capFill.style.left = control >= 0 ? "50%" : `${50 - mag / 2}%`;
+      const owningTeam = game.capture.owner;
+      const blueIn = game.capture.blueIn;
+      const redIn = game.capture.redIn;
+      let status = "未占领";
+      if (blueIn && redIn) status = "争夺中";
+      else if (owningTeam === "blue" && redIn > 0) status = "红队占领中";
+      else if (owningTeam === "red" && blueIn > 0) status = "蓝队占领中";
+      else if (owningTeam === "blue") status = "蓝队已占领";
+      else if (owningTeam === "red") status = "红队已占领";
+      else if (control > 1) status = "蓝队占领中";
+      else if (control < -1) status = "红队占领中";
+      this.capStatus.textContent = status;
+      this.capStatus.style.color = control < -1 || (redIn > 0 && !blueIn) ? "#d58a7d" : control > 1 ? "#cbd77a" : "";
+      this.capFill.classList.toggle("red", control < 0 || (redIn > 0 && blueIn === 0));
+    }
 
     // Vehicle telemetry.
     if (!this.planeMode) {
@@ -595,6 +614,7 @@ export class HUD {
     const toX = x => (x / span + 0.5) * size;
     const toY = z => (z / span + 0.5) * size;
 
+    if (this.battleMode !== "sea") {
     // Flank outposts.
     if (game.world?.outposts) {
       ctx.fillStyle = "rgba(214,201,158,.55)";
@@ -634,18 +654,46 @@ export class HUD {
     }
 
     // Spawn resupply circles (park inside to reload main gun / MG).
-    for (const team of ["blue", "red"]) {
-      const spawn = MAP.spawns[team];
-      const r = (52 / span) * size;
+    if (!this.planeMode) {
+      for (const team of ["blue", "red"]) {
+        const spawn = MAP.spawns[team];
+        const r = (52 / span) * size;
+        ctx.beginPath();
+        ctx.arc(toX(spawn.x), toY(spawn.z), r, 0, Math.PI * 2);
+        ctx.fillStyle = team === "blue" ? "rgba(120,190,240,.14)" : "rgba(220,110,90,.10)";
+        ctx.fill();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = team === "blue" ? "rgba(140,205,255,.85)" : "rgba(230,130,110,.7)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    } else if (game.world?.runway) {
+      // Land-mode aircraft rearm anywhere on the runway.
+      const rw = game.world.runway;
+      const r = ((rw.length * 0.5 + 12) / span) * size;
       ctx.beginPath();
-      ctx.arc(toX(spawn.x), toY(spawn.z), r, 0, Math.PI * 2);
-      ctx.fillStyle = team === "blue" ? "rgba(120,190,240,.14)" : "rgba(220,110,90,.10)";
+      ctx.arc(toX(rw.x), toY(rw.z + rw.length * 0.5), r, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(120,190,240,.12)";
       ctx.fill();
       ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = team === "blue" ? "rgba(140,205,255,.85)" : "rgba(230,130,110,.7)";
+      ctx.strokeStyle = "rgba(140,205,255,.85)";
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.setLineDash([]);
+    }
+    } else if (game.world?.carrier) {
+      // Highlight the flight deck so the carrier is easy to find on the chart.
+      const c = game.world.carrier;
+      const cx = toX(c.x), cy = toY(c.z);
+      const rx = Math.max(11, (c.halfWidth / span) * size);
+      const ry = Math.max(22, (c.halfLength / span) * size);
+      ctx.save();
+      ctx.strokeStyle = "rgba(150,215,240,.65)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeRect(cx - rx, cy - ry, rx * 2, ry * 2);
+      ctx.restore();
     }
 
     const margin = 7;

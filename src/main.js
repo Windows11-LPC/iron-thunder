@@ -27,6 +27,7 @@ let game = null;
 let net = null;
 let starting = false;
 let lastVehicleId = null;
+let lastBattleMode = "land";
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
@@ -69,6 +70,14 @@ const STAGES = [
   [74, "校准弹道与损伤模型…"],
   [88, "载入作战简报…"]
 ];
+const SEA_STAGES = [
+  [8, "正在建立舰载战术链路…"],
+  [22, "生成海面、航母甲板与舰岛…"],
+  [40, "部署舰载机编队…"],
+  [58, "同步空情数据…"],
+  [74, "校准弹道与损伤模型…"],
+  [88, "载入航母起飞简报…"]
+];
 
 function setProgress(value, text) {
   loadingFill.style.width = `${value}%`;
@@ -105,8 +114,16 @@ function checkWebGL2() {
   }
 }
 
-async function startBattle(vehicleId, loadout) {
+async function startBattle(vehicleId, loadout, battleMode) {
   if (starting || game) return;
+  const requestedMode = battleMode === "sea" || battleMode === "land"
+    ? battleMode
+    : (hangar?.mode || "land");
+  const def = getVehicle(vehicleId);
+  // Only aircraft can deploy from the carrier; API/debug callers asking for a
+  // tank at sea are sent to the land battle rather than dropped in the ocean.
+  const mode = requestedMode === "sea" && def.type === "plane" ? "sea" : "land";
+  lastBattleMode = mode;
   starting = true;
   lastVehicleId = vehicleId;
   hud.hideOverlays();
@@ -123,7 +140,8 @@ async function startBattle(vehicleId, loadout) {
 
   // Pointer lock must be requested inside the click gesture.
   try {
-    gameCanvas.requestPointerLock();
+    const lock = gameCanvas.requestPointerLock();
+    lock?.catch?.(() => {});
   } catch {}
 
   if (!checkWebGL2()) {
@@ -134,17 +152,16 @@ async function startBattle(vehicleId, loadout) {
 
   await nextFrame();
   await sleep(180);
-  for (const [pct, text] of STAGES) {
+  for (const [pct, text] of (mode === "sea" ? SEA_STAGES : STAGES)) {
     setProgress(pct, text);
     await sleep(pct < 60 ? 95 : 70);
   }
 
-  const def = getVehicle(vehicleId);
   const chosen = loadout || hangar.loadouts.get(vehicleId);
   if (chosen) def.__selectedLoadout = chosen;
   else delete def.__selectedLoadout;
   try {
-    setProgress(90, "载入当前载具模型…");
+    setProgress(90, mode === "sea" ? "准备舰载机与航母甲板…" : "载入当前载具模型…");
     const coreLoads = [];
     if (def.id === "ztz99a") {
       coreLoads.push([preloadZTZ99A(), "ZTZ-99A GLB"]);
@@ -172,7 +189,8 @@ async function startBattle(vehicleId, loadout) {
       def,
       onExit: returnToHangar,
       net,
-      netVehicle: vehicleId
+      netVehicle: vehicleId,
+      mode
     });
     setProgress(100, "部署完成");
     loadingStatus.textContent = "部署完成";
@@ -210,7 +228,7 @@ function returnToHangar() {
 }
 
 document.getElementById("loading-retry-btn").addEventListener("click", () => {
-  if (lastVehicleId) startBattle(lastVehicleId);
+  if (lastVehicleId) startBattle(lastVehicleId, null, lastBattleMode);
 });
 document.getElementById("loading-back-btn").addEventListener("click", returnToHangar);
 
@@ -228,7 +246,7 @@ requestAnimationFrame(() => {
 
 window.addEventListener("keydown", (e) => {
   if (e.code === "Enter" && hangarScreen.classList.contains("active") && !starting) {
-    startBattle(hangar.selectedId);
+    startBattle(hangar.selectedId, null, hangar.mode);
   }
 });
 

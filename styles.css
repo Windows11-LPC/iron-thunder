@@ -186,6 +186,19 @@ kbd {
 #hangar-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
 #hangar-canvas:active { cursor: grabbing; }
 .showcase-tl { position: absolute; top: 4px; left: 4px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.battle-mode-switch {
+  display: flex; gap: 4px; width: max-content; pointer-events: auto;
+}
+.battle-mode-btn {
+  padding: 7px 11px; border: 1px solid var(--line); background: rgba(5,8,5,.55);
+  color: var(--muted); font: 600 10px var(--font-cn); letter-spacing: .07em;
+  cursor: pointer; backdrop-filter: blur(8px); transition: color .18s, border-color .18s, background .18s;
+}
+.battle-mode-btn:hover { color: #e6ebd4; border-color: rgba(208,217,79,.45); }
+.battle-mode-btn.active {
+  background: rgba(208,217,79,.15); border-color: rgba(208,217,79,.65); color: #e9ef9e;
+  box-shadow: inset 0 0 18px rgba(208,217,79,.1);
+}
 .mode-tag {
   display: inline-flex; align-items: center; gap: 8px; width: max-content;
   padding: 8px 12px; border: 1px solid var(--line); background: rgba(5,8,5,.55);
@@ -243,6 +256,12 @@ kbd {
 .deploy-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
 .deploy-btn:hover::after { transform: translateX(120%); }
 .deploy-btn:active { transform: translateY(1px); }
+.deploy-btn:disabled,
+.deploy-btn:disabled:hover {
+  opacity: .42; cursor: not-allowed; filter: grayscale(.45); transform: none;
+  background: #8d9570; box-shadow: none;
+}
+.deploy-btn:disabled::after { display: none; }
 .deploy-main { font: 700 17px var(--font-cn); letter-spacing: .16em; }
 .deploy-sub { margin-top: 4px; font: 600 8px var(--mono); letter-spacing: .32em; color: rgba(22,26,8,.62); }
 

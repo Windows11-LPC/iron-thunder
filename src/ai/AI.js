@@ -269,8 +269,11 @@ export class JetAI {
     } else {
       desired.y = Math.max(desired.y, 120);
     }
-    if (Math.hypot(p.position.x, p.position.z) > 230) {
-      desired.set(-p.position.x * 0.5, 130, -p.position.z * 0.5);
+    // The land battle keeps CAP close to the village; the naval battle gives
+    // the fighters the whole open-sea operations area to chase the player.
+    const leash = this.game.mode === "sea" ? 6000 : 230;
+    if (Math.hypot(p.position.x, p.position.z) > leash) {
+      desired.set(-p.position.x * 0.5, this.game.mode === "sea" ? 1200 : 130, -p.position.z * 0.5);
     }
 
     const to = desired.sub(p.position);
