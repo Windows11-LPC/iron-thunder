@@ -922,6 +922,8 @@ kbd {
 .radar-contact.in-range b { color: #8fd98a; text-shadow: 0 0 6px rgba(120,220,120,.45); }
 .radar-contact.in-range span { color: #dff0d8; }
 .radar-contact span { color: #cfe4f2; }
+.radar-contact.ally b { color: #8dccf2; text-shadow: 0 0 6px rgba(100,180,235,.3); }
+.radar-contact.ally span { color: #b9d7e9; }
 
 
 /* Model import switches (hangar). */

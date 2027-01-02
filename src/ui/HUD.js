@@ -358,8 +358,13 @@ export class HUD {
     const fwd = p.forward(new THREE.Vector3());
     const yaw = Math.atan2(fwd.x, fwd.z);
     const contacts = [];
+    const allies = [];
     for (const v of game.vehicles) {
-      if (!v.alive || v.team === p.team || v.def.type !== "plane") continue;
+      if (!v.alive || v.def.type !== "plane") continue;
+      if (v.team === p.team) {
+        if (v !== p) allies.push(v);
+        continue;
+      }
       const dist = p.position.distanceTo(v.position);
       if (dist > 60000) continue;
       const to = v.position.clone().sub(p.position);
@@ -367,14 +372,21 @@ export class HUD {
       contacts.push({ name: v.name, dist, bearing, alt: Math.round(v.position.y - p.position.y) });
     }
     contacts.sort((a, b) => a.dist - b.dist);
-    panel.classList.toggle("hidden", contacts.length === 0);
+    allies.sort((a, b) => a.position.distanceToSquared(p.position) - b.position.distanceToSquared(p.position));
+    panel.classList.toggle("hidden", contacts.length === 0 && allies.length === 0);
     const fmt = d => d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`;
     const header = `<div class="radar-title">雷达 · 60 km</div>`;
     const lockRange = MISSILES[p.selectedMissile]?.range || 0;
+    const allyRows = allies.slice(0, 2).map(v => {
+      const dist = p.position.distanceTo(v.position);
+      const to = v.position.clone().sub(p.position);
+      const bearing = Math.round(wrapAngle(Math.atan2(to.x, to.z) - yaw) * 57.3);
+      return `<div class="radar-contact ally"><b>友机 · ${v.name}</b><span>${fmt(dist)}</span><span>${bearing > 0 ? "+" : ""}${bearing}°</span><span></span></div>`;
+    }).join("");
     panel.innerHTML = header + contacts.slice(0, 5).map(c => {
       const inRange = c.dist <= lockRange;
       return `<div class="radar-contact${inRange ? " in-range" : ""}"><b>${c.name}</b><span>${fmt(c.dist)}</span><span>${c.bearing > 0 ? "+" : ""}${c.bearing}°</span><span>${c.alt > 0 ? "+" : ""}${Math.round(c.alt / 100) / 10} km</span></div>`;
-    }).join("");
+    }).join("") + allyRows;
   }
 
   _updateDamagePanel(p) {
