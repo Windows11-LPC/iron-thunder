@@ -234,6 +234,7 @@ export class JetAI {
     this.fireCooldown = randomRange(0.5, 1.5);
     this.missileCooldown = randomRange(9, 16);
     this.flareCooldown = 0;
+    this.pullUp = 0;
   }
 
   update(dt) {
@@ -275,13 +276,6 @@ export class JetAI {
       p.aimPoint = null;
     }
 
-    // Ground targets and low passes must not drag the jet into the dirt:
-    // hold a hard floor and pull up hard when the ground gets close.
-    if (p.agl < 140) {
-      desired.y = Math.max(desired.y, p.position.y + 320);
-    } else {
-      desired.y = Math.max(desired.y, 120);
-    }
     // The land battle keeps CAP close to the village; the naval battle gives
     // the fighters the whole open-sea operations area to chase the player.
     const leash = this.game.mode === "sea" ? 6000 : 230;
@@ -289,18 +283,50 @@ export class JetAI {
       desired.set(-p.position.x * 0.5, this.game.mode === "sea" ? 1200 : 130, -p.position.z * 0.5);
     }
 
+    // Safety floor / early pull-out. Pure pursuit of a low target can drag a
+    // furball into the water: the old code only started pulling at 140 m AGL
+    // (and hard-pulled at 90 m), far too late at 200 m/s in a -25° dive.
+    // Look along the current ground track for rising terrain too, and keep a
+    // multi-second time-to-impact margin; once triggered, level the wings and
+    // climb for at least a second before resuming the attack.
+    const sea = this.game.mode === "sea";
+    const vh = Math.hypot(p.velocity?.x || 0, p.velocity?.z || 0);
+    const aheadX = vh > 1 ? p.velocity.x / vh : 0;
+    const aheadZ = vh > 1 ? p.velocity.z / vh : 0;
+    let groundAhead = this.game.world.heightAt(p.position.x, p.position.z);
+    for (const d of [150, 300, 480, 700]) {
+      const g = this.game.world.heightAt(p.position.x + aheadX * d, p.position.z + aheadZ * d);
+      if (g > groundAhead) groundAhead = g;
+    }
+    const minBattleAgl = sea ? 300 : 180;
+    desired.y = Math.max(desired.y, groundAhead + minBattleAgl);
+    const vy = p.velocity?.y || 0;
+    const clearanceAhead = p.position.y - groundAhead;
+    const timeToImpact = vy < -6 ? clearanceAhead / -vy : Infinity;
+    this.pullUp = Math.max(0, this.pullUp - dt);
+    const mustPull = p.agl < 170 || clearanceAhead < 230 || timeToImpact < 4.8;
+    if (mustPull) this.pullUp = Math.max(this.pullUp, 1.1);
+    const pulling = this.pullUp > 0;
+
     const to = desired.sub(p.position);
     if (to.lengthSq() < 1) to.set(0, 0, 1);
     to.normalize();
     const local = to.clone().applyQuaternion(p.object.quaternion.clone().invert());
     let pitch = clamp(Math.atan2(local.y, Math.max(0.08, local.z)) * 2.4, -1, 1);
-    if (p.agl < 90) pitch = Math.max(pitch, 0.55);
-    const yaw = clamp(Math.atan2(local.x, Math.max(0.08, local.z)) * 1.8, -1, 1);
-    const roll = clamp(-local.x * 2.2, -1, 1);
+    let yaw = clamp(Math.atan2(local.x, Math.max(0.08, local.z)) * 1.8, -1, 1);
+    let roll = clamp(-local.x * 2.2, -1, 1);
+    if (pulling) {
+      const bank = p.bankAngle;
+      // If heavily banked, level the wings first; pulling while knife-edge
+      // turns the nose sideways instead of raising it.
+      pitch = Math.abs(bank) > 1.0 ? 0.6 : 1;
+      roll = clamp(-bank * 2.5, -1, 1);
+      yaw = 0;
+    }
     const aim = Math.max(Math.abs(local.x), Math.abs(local.y));
     this.burst -= dt;
     this.fireCooldown -= dt;
-    const aligned = target && dist < 620 && aim < 0.025 + (1 - this.skill) * 0.012;
+    const aligned = !pulling && target && dist < 620 && aim < 0.025 + (1 - this.skill) * 0.012;
     if (aligned && this.burst <= 0 && this.fireCooldown <= 0) {
       this.burst = 0.24;
       this.fireCooldown = randomRange(2.0, 3.2);

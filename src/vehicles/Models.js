@@ -575,8 +575,8 @@ export function buildJetModel(def) {
   return root;
 }
 
-export function buildPlaneModel(def) {
-  if (hasWTModel(def.id)) return buildWTModel(def.id);
+export function buildPlaneModel(def, options = {}) {
+  if (!options.procedural && hasWTModel(def.id)) return buildWTModel(def.id);
   if (def.visual.style === "j16" || def.visual.style === "j20") return buildJetModel(def);
   const p = def.plane;
   const v = def.visual;
@@ -818,8 +818,8 @@ export function buildAwacsModel(def) {
   return root;
 }
 
-export function buildVehicleModel(def) {
+export function buildVehicleModel(def, options = {}) {
   if (def.type === "awacs") return buildAwacsModel(def);
-  if (def.type === "plane") return buildPlaneModel(def);
+  if (def.type === "plane") return buildPlaneModel(def, options);
   return buildTankModel(def);
 }

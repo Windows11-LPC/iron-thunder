@@ -6,6 +6,7 @@ import { buildHardpointStore, canAttachStores } from "./Stores.js";
 import { computeLoadoutEffect } from "./LoadoutPerformance.js";
 import { VaporCone } from "../core/VolumetricClouds.js";
 import { splitAircraftParts } from "./AircraftDamage.js";
+import { buildVehicleModel } from "./Models.js";
 
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -1240,6 +1241,27 @@ export class Plane extends Vehicle {
   }
 
   /**
+   * WT GLB fighters can have hundreds of thousands of triangles; a first
+   * synchronous airframe cut of the imported Su-35 was measured at ~2.6 s,
+   * which froze the whole match before the kill prompt could paint. Keep the
+   * detailed model for flight, but swap to the lightweight procedural
+   * airframe when a cut/death actually needs severable geometry.
+   */
+  _prepareLightweightAirframe() {
+    if (!this.model?.userData?.imported || this._airframePartsReady) return false;
+    const replacement = buildVehicleModel(this.def, { procedural: true });
+    if (!replacement) return false;
+    if (this.model.parent) this.model.parent.remove(this.model);
+    this.model = replacement;
+    this.object.add(replacement);
+    this.refs = replacement.userData?.refs || {};
+    this.stations = [];
+    this.airframeParts = null;
+    this._airframePartsReady = false;
+    return true;
+  }
+
+  /**
    * Centroid of a severed part's root cross-section (the face that was attached
    * to the fuselage), in plane-local coordinates.  Used as the burning stump
    * location so smoke only rises from the cut edge, not the whole airframe.
@@ -1413,19 +1435,23 @@ export class Plane extends Vehicle {
 
   /** Called from a hit: sever the part(s) that were struck. */
   _severFromHit(zone, local, damage) {
+    const keys = [];
+    if (zone === "wing") {
+      keys.push(local && local.x < 0 ? "wingLeft" : "wingRight");
+    } else if (zone === "tail") {
+      keys.push("tail");
+    } else if (zone === "engine") {
+      if (damage >= 25) keys.push(local && local.x < 0 ? "wingLeft" : "wingRight");
+    } else if (zone === "fuselage" && damage >= 28) {
+      keys.push("wingLeft", "wingRight", "tail");
+    }
+    if (!keys.length) return;
+    // Do this before _ensureAirframeParts so a heavy imported model is never
+    // synchronously cut on the frame of a hit.
+    this._prepareLightweightAirframe();
     this._ensureAirframeParts();
     if (!this.airframeParts) return;
-    if (zone === "wing") {
-      this._severPart(local && local.x < 0 ? "wingLeft" : "wingRight");
-    } else if (zone === "tail") {
-      this._severPart("tail");
-    } else if (zone === "engine") {
-      if (damage >= 25) this._severPart(local && local.x < 0 ? "wingLeft" : "wingRight");
-    } else if (zone === "fuselage" && damage >= 28) {
-      this._severPart("wingLeft");
-      this._severPart("wingRight");
-      this._severPart("tail");
-    }
+    for (const key of keys) this._severPart(key);
   }
 
   _severAll() {
@@ -1444,11 +1470,17 @@ export class Plane extends Vehicle {
       // A fatal hit will sever everything from _updateCrash a few milliseconds
       // later. Building/cutting the whole airframe here would block the kill
       // notification behind that geometry work, so leave it to the crash step.
-      if (!res.destroyed) {
-        this._ensureAirframeParts();
-        if (this.airframeParts && res.damage >= 10) {
-          if (Math.random() < 0.75) this._severPart(Math.random() < 0.5 ? "wingLeft" : "wingRight");
-          if (Math.random() < 0.55) this._severPart("tail");
+      if (!res.destroyed && res.damage >= 10) {
+        const cutWing = Math.random() < 0.75;
+        const cutTail = Math.random() < 0.55;
+        if (cutWing || cutTail) {
+          // Only pay for severable geometry when a cut is actually happening.
+          this._prepareLightweightAirframe();
+          this._ensureAirframeParts();
+          if (this.airframeParts) {
+            if (cutWing) this._severPart(Math.random() < 0.5 ? "wingLeft" : "wingRight");
+            if (cutTail) this._severPart("tail");
+          }
         }
       }
     }

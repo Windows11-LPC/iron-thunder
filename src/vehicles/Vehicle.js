@@ -148,6 +148,9 @@ export class Vehicle {
     // Announce the kill before the heavy explosion / material-clone work so
     // the kill prompt is not held back behind the visual effects burst.
     this.game.onVehicleDestroyed(this, attacker);
+    // Aircraft can replace an expensive imported model with a cheap wreck
+    // body before any severable geometry is built (avoids multi-second cuts).
+    this._prepareLightweightAirframe?.();
 
     const center = this.getCenter(new THREE.Vector3());
     this.game.effects.explosion(center, this.def.type === "plane" ? 1.4 : 1.25, this.def.type === "tank");
