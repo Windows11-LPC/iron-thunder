@@ -554,6 +554,8 @@ export function splitAircraftParts(plane) {
         const cap = new THREE.Mesh(geometry, capMaterial);
         cap.name = `airframe-cut-${bin.key}-${bin.id}-${meshIndex}`;
         cap.userData.cutCap = true;
+        cap.userData.cutPart = bin.key;
+        cap.userData.cutPlane = bin.id;
         cap.castShadow = true;
         cap.receiveShadow = true;
         parts[bin.key].add(cap);

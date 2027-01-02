@@ -1678,6 +1678,7 @@ export class Game {
     pivot.position.copy(center);
     this.scene.add(pivot);
     pivot.attach(group);
+    pivot.updateMatrixWorld(true);
     group = pivot;
     const size = box.getSize(new THREE.Vector3()).length();
     group.userData.debris = {
@@ -1687,7 +1688,9 @@ export class Game {
       life: 0, smoke: 0,
       owner: opts.owner || null,
       kind: opts.kind || "part",
-      center
+      center,
+      smokePoints: (opts.smokePoints || []).map(p => pivot.worldToLocal(p.clone())),
+      smokeCursor: -1
     };
     this.aircraftDebris.push(group);
   }
@@ -1711,7 +1714,14 @@ export class Game {
       d.smoke -= dt;
       if (d.smoke <= 0) {
         d.smoke = 0.08;
-        this.effects.damageSmoke(g.position, Math.min(1.5, d.radius * 0.25));
+        if (d.smokePoints?.length) {
+          d.smokeCursor = (d.smokeCursor + 1) % d.smokePoints.length;
+          const worldPos = g.localToWorld(d.smokePoints[d.smokeCursor].clone());
+          this.effects.breakSmoke(worldPos, Math.min(1.25, 0.8 + d.radius * 0.03));
+          if (Math.random() < 0.12) this.effects.fire(worldPos, 0.9);
+        } else {
+          this.effects.damageSmoke(g.position, Math.min(1.5, d.radius * 0.25));
+        }
       }
       if (g.position.y <= ground + 1.0) {
         const p = g.position.clone();

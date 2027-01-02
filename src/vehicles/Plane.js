@@ -1245,6 +1245,59 @@ export class Plane extends Vehicle {
     return c.multiplyScalar(1 / band.length);
   }
 
+  /**
+   * Area-weighted emitter positions spread over exposed cap triangles.
+   * `planeId` selects the body-side cut face (left/right/tail); omitting it
+   * collects every cut face carried by a detached group.
+   */
+  _sectionEmitterPoints(groups, planeId = null, maxPoints = 12) {
+    const triangles = [];
+    let totalArea = 0;
+    this.object.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(this.object.matrixWorld).invert();
+    const m = new THREE.Matrix4();
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (const root of groups) {
+      if (!root) continue;
+      root.traverse(o => {
+        if (!o.isMesh || !o.userData.cutCap) return;
+        if (planeId && o.userData.cutPlane !== planeId) return;
+        const geo = o.geometry, pa = geo?.attributes?.position, idx = geo?.index;
+        if (!pa || !idx) return;
+        m.multiplyMatrices(inv, o.matrixWorld);
+        for (let i = 0; i + 2 < idx.count; i += 3) {
+          a.fromBufferAttribute(pa, idx.getX(i)).applyMatrix4(m);
+          b.fromBufferAttribute(pa, idx.getX(i + 1)).applyMatrix4(m);
+          c.fromBufferAttribute(pa, idx.getX(i + 2)).applyMatrix4(m);
+          const area = b.clone().sub(a).cross(c.clone().sub(a)).length() * 0.5;
+          if (area <= 1e-7) continue;
+          totalArea += area;
+          triangles.push({ a: a.clone(), b: b.clone(), c: c.clone(), area });
+        }
+      });
+    }
+    if (!triangles.length || totalArea <= 0) return [];
+    // Roughly one emitter per 0.16 m², clamped so even a thin wing section gets
+    // several streams and a large tail cross-section remains bounded.
+    const count = clamp(Math.ceil(totalArea / 0.16), 4, maxPoints);
+    const points = [];
+    for (let i = 0; i < count; i++) {
+      const target = totalArea * (i + Math.random()) / count;
+      let sum = 0, tri = triangles[triangles.length - 1];
+      for (const t of triangles) {
+        sum += t.area;
+        if (sum >= target) { tri = t; break; }
+      }
+      // Uniform point in triangle (square-root barycentric distribution).
+      const u = Math.sqrt(Math.random()), v = Math.random();
+      points.push(new THREE.Vector3()
+        .addScaledVector(tri.a, 1 - u)
+        .addScaledVector(tri.b, u * (1 - v))
+        .addScaledVector(tri.c, u * v));
+    }
+    return points;
+  }
+
   /** Detach one airframe part as physics debris (it explodes when it lands). */
   _severPart(key) {
     if (key !== "wingLeft" && key !== "wingRight" && key !== "tail") return false;
@@ -1280,18 +1333,25 @@ export class Plane extends Vehicle {
     const vel = baseVelocity.clone()
       .addScaledVector(out, key === "tail" ? 19 : 26)
       .add(new THREE.Vector3(randomRange(-2, 2), randomRange(0, 3), randomRange(-2, 2)));
-    // The break point burns.  Do NOT use the part's origin (it sits at the
-    // fuselage centre for split groups): compute the centroid of the part's
-    // ROOT cross-section (the cut face next to the fuselage), so the smoke and
-    // flame come out of the severed section only.
+    // The exposed body-side cut face burns as a whole, not from one centre
+    // point. Sample the actual cap triangles of the remaining airframe.
     this.object.updateMatrixWorld(true);
-    const stumpLocal = this._cutFaceLocal(group, key);
-    const stumpWorld = stumpLocal.clone().applyMatrix4(this.object.matrixWorld);
-    this.game.spawnAircraftDebris(group, vel, { owner: this, kind: key });
-    this.burnStumps.push({ local: stumpLocal, t: 10, acc: 0 });
+    const cutPlane = key === "wingLeft" ? "left" : key === "wingRight" ? "right" : "tail";
+    const bodyPoints = this._sectionEmitterPoints(Object.values(parts), cutPlane, key === "tail" ? 18 : 14);
+    const fallbackLocal = this._cutFaceLocal(group, key);
+    if (!bodyPoints.length) bodyPoints.push(fallbackLocal.clone());
+    const stumpLocal = bodyPoints.reduce((sum, p) => sum.add(p), new THREE.Vector3()).multiplyScalar(1 / bodyPoints.length);
+    // Detached pieces also emit along every exposed face they carry with them.
+    const debrisFaceLocal = this._sectionEmitterPoints([group], null, 14);
+    const debrisSmokePoints = debrisFaceLocal.map(p => p.clone().applyMatrix4(this.object.matrixWorld));
+    const bodySmokePoints = bodyPoints.map(p => p.clone().applyMatrix4(this.object.matrixWorld));
+    this.game.spawnAircraftDebris(group, vel, { owner: this, kind: key, smokePoints: debrisSmokePoints });
+    this.burnStumps.push({ local: stumpLocal, points: bodyPoints, t: 10, acc: 0.035, cursor: 0 });
     if (this.burnStumps.length > 6) this.burnStumps.shift();
-    this.game.effects.breakSmoke(stumpWorld, 1.5);
-    this.game.effects.fire(stumpWorld, 1.6);
+    for (const worldPos of bodySmokePoints) {
+      this.game.effects.breakSmoke(worldPos, 1.0 + Math.random() * 0.25);
+      if (Math.random() < 0.35) this.game.effects.fire(worldPos, 1.0 + Math.random() * 0.3);
+    }
     if (this.isPlayer) {
       this.game.hud.message(key === "tail" ? "尾段断裂 · 发动机熄火" : "机翼断裂",
         key === "tail" ? "推力丧失 · 保持滑翔或迫降" : "残片坠落 · 落地二次爆炸", "warn", 2200);
@@ -1362,10 +1422,12 @@ export class Plane extends Vehicle {
       if (st.t <= 0) { this.burnStumps.splice(i, 1); continue; }
       st.acc -= dt;
       if (st.acc <= 0) {
-        st.acc = 0.07;
-        pos.copy(st.local).applyMatrix4(this.object.matrixWorld);
-        this.game.effects.breakSmoke(pos, 1.0);
-        if (Math.random() < 0.6) this.game.effects.fire(pos, 1.1);
+        st.acc = 0.045;
+        const points = st.points?.length ? st.points : [st.local];
+        st.cursor = ((st.cursor || 0) + 1) % points.length;
+        pos.copy(points[st.cursor]).applyMatrix4(this.object.matrixWorld);
+        this.game.effects.breakSmoke(pos, 0.9 + Math.random() * 0.2);
+        if (Math.random() < 0.18) this.game.effects.fire(pos, 0.95 + Math.random() * 0.25);
       }
     }
   }
